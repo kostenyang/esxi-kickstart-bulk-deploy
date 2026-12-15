@@ -1,0 +1,18 @@
+{
+  "_comment": "Copy to site.json and fill in. Per-host netmask/gateway/vlan/mgmt_nic in hosts.csv override these.",
+  "dns_servers": ["<dns-1>", "<dns-2>"],
+  "dns_search": ["<domain>"],
+  "ntp_servers": ["<ntp-1>", "<ntp-2>"],
+  "netmask": "<mgmt-netmask>",
+  "gateway": "<mgmt-gateway>",
+  "vlan": 0,
+  "mgmt_nic": "vmnic0",
+  "install": "--firstdisk=local --overwritevmfs",
+  "root_password_hash": "",
+  "enable_ssh": true,
+  "suppress_shell_warning": true,
+  "vm_network_vlan_follow_mgmt": true,
+  "regenerate_certs": true,
+  "firstboot_reboot": true,
+  "extra_kernelopt": ""
+}

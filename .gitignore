@@ -1,0 +1,10 @@
+# Build output and lab test artefacts (screenshots, KS.CFG with password hash)
+out/
+lab-test/out/
+*.iso
+KS.CFG
+__pycache__/
+
+# Real customer inputs - keep only the *.example.* templates in git
+/hosts.csv
+/site.json
