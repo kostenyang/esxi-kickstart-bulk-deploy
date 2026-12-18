@@ -64,8 +64,9 @@ class Base(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def bmc(serial="", mac=""):
-    """One mock BMC of a server with this serial / NIC MAC; returns (address, slots dict, write log)."""
+def bmc(serial="", mac="", sb=False):
+    """One mock BMC of a server with this serial / NIC MAC and Secure Boot setting (None = not reported);
+    returns (address, slots dict, write log)."""
     slots, log = dict.fromkeys(("RDOC1", "EXT1", "EXT2")), []
 
     class H(Base):
@@ -77,7 +78,9 @@ def bmc(serial="", mac=""):
                 "/redfish/v1/Chassis": {"Members": []},
                 "/eth": {"Members": [{"@odata.id": "/eth/1"}]},
                 "/eth/1": {"Id": "NIC1", "PermanentMACAddress": mac},
+                "/sys/sb": {"SecureBootEnable": sb},
                 "/sys": {"SerialNumber": serial, "EthernetInterfaces": {"@odata.id": "/eth"},
+                         **({} if sb is None else {"SecureBoot": {"@odata.id": "/sys/sb"}}),
                          "PowerState": "On", "Actions": {"#ComputerSystem.Reset": {"target": "/reset"}}},
                 "/mgr": {"VirtualMedia": {"@odata.id": "/vm"}},
                 "/vm": {"Members": [{"@odata.id": "/vm/" + s} for s in slots]}}
@@ -211,6 +214,28 @@ def main():
     code, t = run(*go, OLD, "--execute")
     check("MAC match installs (other MAC format; serial typo)", a[1]["EXT1"] == b[1]["EXT1"] == OLD and "skipped" not in
           t.replace("skipped (--no", ""), t)
+
+    # ---- Secure Boot warning, eject details, env vars
+    on, off, quiet_sb = bmc("S7", sb=True), bmc("S8"), bmc("S9", sb=None)
+    rows(("g", "127.0.0.12", "S7", "", on[0]), ("h", "127.0.0.12", "S8", "", off[0]), ("i", "127.0.0.12", "S9", "", quiet_sb[0]))
+    code, t = run(*go, OLD)
+    line = {b[0]: next(l for l in t.splitlines() if l.startswith(b[0] + " ")) for b in (on, off, quiet_sb)}
+    check("dry run warns when Secure Boot is on, only there", x.SB_WARN in line[on[0]] and x.SB_WARN not in
+          line[off[0]] + line[quiet_sb[0]] and "1 server(s) have Secure Boot on" in t and quiet(on), t)
+    code, t = run(*go, OLD, "--bmc", on[0], "--execute")
+    check("Secure Boot on still mounts, with the warning", on[1]["EXT1"] == OLD and x.SB_WARN in t, t)
+    code, t = run("eject", "--bmc", on[0])
+    check("eject dry run names the slot and the image", "eject EXT1 " + OLD in t and on[1]["EXT1"] == OLD, t)
+    code, t = run("eject", "--bmc", "%s,%s" % (on[0], off[0]), "--execute")
+    check("eject result names what it removed", "ejected 1: EXT1 " + OLD in t and "nothing inserted" in t
+          and on[1]["EXT1"] is None, t)
+    import requests.certs
+    os.environ.update(REQUESTS_CA_BUNDLE=requests.certs.where(), CURL_CA_BUNDLE=requests.certs.where())
+    try:
+        code, t = run("status", "--bmc", off[0])
+    finally:
+        os.environ.pop("REQUESTS_CA_BUNDLE"); os.environ.pop("CURL_CA_BUNDLE")
+    check("REQUESTS_CA_BUNDLE does not turn verification on", code == 0 and "error" not in t, t)
 
     site = dict(k.DEFAULT_SITE, netmask="255.0.0.0", gateway="127.0.0.1")
     rows(("a", "127.0.0.11", "S1", "", "BMC1.x.lab"), ("b", "127.0.0.12", "S2", "", "bmc1.x.lab"),

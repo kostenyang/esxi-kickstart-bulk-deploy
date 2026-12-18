@@ -31,6 +31,10 @@ hostname / IP / VLAN，再無人值守裝完。`%firstboot` 會順便做好 VCF 
   沒有的話 `xcc_redfish.py` 會回報找不到 CD 插槽（EXT*）。
 - ISO 要放在 **BMC 網段**連得到的 HTTP / HTTPS / NFS / CIFS 位置，而且 web server 要支援 Range，見下方「web server」。
 - DNS 正反解、NTP 先準備好（VCF bring-up / commission 一定會檢查）。
+- **UEFI Secure Boot 安裝時要關閉**：開著的話 `%firstboot` 不會執行（vSphere 8.0 安裝文件），NTP、SSH、憑證、
+  VM Network VLAN 都不會設定。裝完再開回，開之前在主機上跑 `/usr/lib/vmware/secureboot/bin/secureBoot.py -c` 確認可以開。
+  `mount` 讀得到這個設定時，開著的主機會在 `warning` 欄提醒（只提醒、不擋）。
+- 開機順序本機碟排在光碟前面（實機測試裝完**沒有自動退片**，見下方「實機測試」）。
 
 ## 步驟
 
@@ -49,7 +53,7 @@ python build_ks_iso.py --iso <ESXi ISO> --hosts hosts.csv --site site.json --out
 
 # 5. 掛載＋開機：先試裝一台，先看計畫（dry run），確認後加 --execute
 #    !! --execute 會把主機強制重開並從 ISO 重裝；已經裝好的會跳過，見下方「mount 的防呆」
-#    mount 會先從這台機器對 --iso-url 抓前 1 KiB，回報是否支援 Range（只提醒、不擋）
+#    mount 會先從這台機器對 --iso-url 抓前 1 KiB，回報是否支援 Range；Secure Boot 開著的會在 warning 欄提醒（都只提醒、不擋）
 python xcc_redfish.py mount --hosts hosts.csv --bmc <第一台的 BMC> --iso-url http://<web>/<iso>
 python xcc_redfish.py mount --hosts hosts.csv --bmc <第一台的 BMC> --iso-url http://<web>/<iso> --execute
 #    第一台通過驗證（第 7 步）後再裝其餘的：先看計畫，確認裝好的主機都列在 skipped，再加 --execute
@@ -65,7 +69,8 @@ python xcc_redfish.py mount --hosts hosts.csv --iso-url http://<web>/<iso> --exe
 #    VLAN 只填在 site.json、hosts.csv 的 vlan 留空時，要加 --vlan <ID>（這支不讀 site.json）
 python verify_hosts.py --hosts hosts.csv --expect-build <build> --expect-ssh
 
-# 8. 退片
+# 8. 退片：會退掉每台 XCC 上所有掛著的媒體（不只這顆 ISO），先看計畫列出的插槽與網址再執行
+python xcc_redfish.py eject --hosts hosts.csv
 python xcc_redfish.py eject --hosts hosts.csv --execute
 ```
 
@@ -88,6 +93,8 @@ BMC 帳密用 `BMC_USER` / `BMC_PASSWORD` 環境變數，或執行時輸入（�
 - 序號／MAC 對不上時 `--force` 也不會放行：拿 `inventory` 的輸出比對，把 hosts.csv 改對再跑。
   有些廠牌的 BMC 回報的序號跟 SMBIOS 序號不同，或是沒有回報，這種機器請改填 `mac`。
 - **限制**：主機關機，或這台機器連不到管理網路時，「已經裝好」看不出來，只剩序號核對和「還掛著 ISO」。加 `--execute` 前要看 dry run。
+- 呼叫 BMC 時不讀環境變數的 proxy 與 CA bundle（`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE` 會讓自簽憑證的 BMC
+  出現 `CERTIFICATE_VERIFY_FAILED`）；要驗 BMC 憑證就加 `--ca-bundle`。
 - 測試：`python lab-test/test_mount_guard.py`（模擬 BMC，不會碰到真的機器）。
 
 `inventory` 讀的是 Redfish 裡**伺服器本身**的序號與網卡 MAC：
@@ -131,7 +138,7 @@ ISO 是 **XCC 自己去抓的**，不是跳板機、也不是伺服器的 OS。�
 
 **條件**
 - 只放靜態檔案；**要支援 HTTP Range**（XCC 用 HTTP FUSE 檔案系統分段讀 ISO，要回 `206 Partial Content`）。
-  nginx / IIS / Apache 預設都支援。
+  nginx / IIS / Apache 預設都支援；**IIS 要另外加 `.iso` 的 MIME 類型**，不然回 404。
 - **不要用 `python -m http.server`**：它不理 Range、每次都回整個檔案（Python 3.14 也一樣）。
 - 用 HTTP 最省事；Lenovo 文件提醒 HTTPS 搭 IIS 產的憑證掛載可能出錯。
 - XCC 帳號要有 Remote Console 與 Remote Disk Access 權限。
@@ -158,6 +165,15 @@ python3 serve_iso.py --dir /srv/iso --port 8080 --allow <BMC 網段/遮罩>,<跳
 #    Linux 要另外開防火牆 8080/tcp；Windows 跳板機也能跑（New-NetFirewallRule 開 8080 給 BMC 網段）
 ```
 
+```powershell
+# D. Windows Server 的 IIS（Lenovo 實機測過，跳板機兼 web server）
+Install-WindowsFeature -Name Web-Server -IncludeManagementTools
+New-Item -ItemType Directory C:\inetpub\wwwroot\iso
+C:\Windows\System32\inetsrv\appcmd.exe set config /section:staticContent "/+[fileExtension='.iso',mimeType='application/octet-stream']"
+copy out\<iso> C:\inetpub\wwwroot\iso\
+#    網址是 http://<跳板機 IP>/iso/<iso>（port 80）
+```
+
 `serve_iso.py`：只送 `--dir` 底下的檔案（子目錄也可，PXE / UEFI HTTP boot 的樹可以直接放），
 不列目錄、不送隱藏檔，只接受 GET / HEAD；`--allow` 以外的來源回 403（跳板機也要列進去，
 不然 `xcc_redfish.py mount` 的網址檢查會得到 403）。
@@ -172,7 +188,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -r 0-1023 http://<web server>:8080/esxi
 
 實測（2026-12-14）：`serve_iso.py` 在 Windows（Python 3.14）與 Ubuntu 20.04（Python 3.8）上，
 8 條 keep-alive 連線同時隨機 Range 讀 800–1200 次，內容逐位元組比對 0 錯誤；Python 3.6 只做過語法檢查。
-**還沒拿真的 XCC 掛過**，第一台上線時看 `serve_iso.py` 的紀錄有沒有 `started reading ... by Range`。
+XCC 實機只測過 IIS（2026-12-16，見下方「實機測試」）；`serve_iso.py` 還沒搭 XCC 測過，
+第一次用時看它的紀錄有沒有 `started reading ... by Range`。
 
 ## hosts.csv
 
@@ -214,7 +231,14 @@ python xcc_redfish.py mount --hosts hosts.csv --bmc <這台的 BMC> --iso-url ht
 
 預設 `--firstdisk=local --overwritevmfs` 會挑**第一顆本機碟**。ThinkSystem 常見 M.2 開機碟 + NVMe/SAS 資料碟，
 第一顆不一定是 M.2，**可能把要給 vSAN 的資料碟清掉**。上線前請先用一台確認磁碟順序，
-把 `install` 改成指定開機碟，例如 `--firstdisk=<M.2 的型號字串> --overwritevmfs`，或 `--disk=<裝置名>`。
+把 `install` 改成指定開機碟：
+
+| 情況 | `install` |
+|---|---|
+| 只有 M.2 是 NVMe，其他碟都在 RAID 卡後面 | `--firstdisk=nvme_pcie --overwritevmfs`（實機測過：M.2 NVMe 2-Bay RAID Kit） |
+| 資料碟也是 NVMe（例如 vSAN） | 不能用 `nvme_pcie`；改用 `--firstdisk=<M.2 的型號字串> --overwritevmfs` 或 `--disk=<裝置名>`（型號含空白要先測） |
+
+不要在條件後面加 `,local`：找不到指定的碟時，會改裝到其他本機碟。
 
 ## 改走 PXE
 
@@ -230,12 +254,25 @@ python xcc_redfish.py mount --hosts hosts.csv --bmc <這台的 BMC> --iso-url ht
 - 沒有 `install` 指令就會出現 Error「Install method not set」並停止；按 Enter 只會顯示
   「The system was not installed correctly」，不會開始安裝。
 - `reboot`（沒加 `--noeject`）會在安裝完成後送出退片指令；nested VM 重開機後直接從硬碟啟動。
-  **XCC 的虛擬光碟會不會因此退掉還沒在實機驗證**：開機順序光碟在本機碟前面的話，裝完可能又從 ISO 開機、一直重裝。
-  建議先把本機碟排在光碟前面（`mount` 設的是一次性光碟開機，不受影響），試裝第一台時盯著裝完那次重開機。
+  **XCC 實機上沒有退掉**（見下方「實機測試」）：開機順序光碟在本機碟前面的話，裝完可能又從 ISO 開機、一直重裝。
+  先把本機碟排在光碟前面（`mount` 設的是一次性光碟開機，不受影響），試裝第一台時盯著裝完那次重開機。
 - 安裝時的 `%pre` 診斷紀錄在 `/tmp/ksiso-pre.err`（按 Alt+F1 用 root 登入，密碼空白）。
 - 裝好的系統上 `/var/log` 是 ramdisk，重開就會清掉；firstboot 紀錄會另外複製到 `/scratch/log/ksiso-firstboot.log`（在 OSDATA 上）。
 - 已在 nested VM 上驗證過的流程：不在清單 → 停止安裝；序號比對成功 → 安裝 → firstboot → 重開 → `verify_hosts.py`。
-  **還沒在 Lenovo 實機與 XCC 上跑過**；`xcc_redfish.py` 只對模擬的 Redfish 測過。第一次上線時先拿一台試裝。
+  Lenovo 實機與 XCC 的結果見下一節。
+
+## Lenovo 實機測試（2026-12-16，單機）
+
+ThinkSystem SR665 V3、XCC2 6.20（Platinum）、ESX 9.1.2 Lenovo custom image（build 25946735）、
+M.2 NVMe 2-Bay RAID Kit 當開機碟（另有 7 顆 SAS / SATA 在 RAID 卡後面）；跳板機兼 web server 用 Windows Server + IIS。
+主機網卡沒有接線。
+
+- `inventory`、`mount`、`eject` 對實機 XCC 都正常，ISO 掛在 EXT1；XCC 用 HTTP 從 IIS 讀 ISO 可用。
+- 從 `mount --execute` 到 `%firstboot` 完成約 **12 分鐘**，過程沒有人工操作。
+- 裝完 FQDN、憑證 CN、NTP 設定正確，bootbank 在 M.2（`--firstdisk=nvme_pcie`）。
+- **沒有自動退片**：firstboot 完成約 20 分鐘後 eject 退掉 2 個媒體（各是什麼沒確認）。主機沒有又從 ISO 開機。
+- 還沒測：`verify_hosts.py`（沒接線）、多台同時安裝、Secure Boot 開啟、XCC 第一代與 XCC3、`serve_iso.py` 搭 XCC。
+  `warning` 欄、eject 列出插槽、不讀環境變數這三項是測試之後依回饋加的，只用模擬 BMC 測過。
 
 ## 簡報（deck/）
 
@@ -246,7 +283,7 @@ python xcc_redfish.py mount --hosts hosts.csv --bmc <這台的 BMC> --iso-url ht
 
 ## 逐步手冊（manual/）
 
-- `ESXi-Bulk-Install-XCC-Step-by-Step_zh.docx` / `_en.docx`：截圖版逐步手冊，各附一份 `.pdf`（中文 17 頁、英文 16 頁）。
+- `ESXi-Bulk-Install-XCC-Step-by-Step_zh.docx` / `_en.docx`：截圖版逐步手冊，各附一份 `.pdf`（中文 18 頁、英文 16 頁）。
 - 安裝畫面與指令輸出來自 2026-12-14 在 nested ESXi 上重跑的實測：一台在清單內（用序號比對到，3 分 36 秒裝好），一台不在清單內（停在 `Install method not set`）。
 - XCC 那一步只有指令與說明、沒有截圖（lab 沒有 XCC，實測用 vCenter 掛 ISO 代替）；ISO 用的是 Dell 9.1.1 custom image，客戶請換同 build 的 Lenovo custom image。
 - 手冊的產生程式與截圖原檔不在 repo 裡。改了工具行為一樣要回頭改手冊。

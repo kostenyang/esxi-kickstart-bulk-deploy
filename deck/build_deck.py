@@ -709,9 +709,9 @@ def s_lab(prs):
     box(sl, 6.8, 3.65, 5.9, 0.5, [T("尚未驗證，上線時要確認", "Not yet verified; confirm at go-live")],
         fill=ORANGE, color=WHITE, bold=True, size=13, radius=0.05)
     text(sl, 6.9, 4.3, 5.75, 2.3, [
-        T("Lenovo 實機與實機 XCC（xcc_redfish.py 只對模擬的 Redfish 測過，XCC 用 HTTP 掛 ISO 也還沒試）",
-          "Lenovo hardware and a real XCC (Redfish tested against a simulator; XCC mounting over HTTP not yet tried)"),
-        T("Lenovo custom ISO（lab 用的是另一家 OEM 的 9.1.1 ISO）", "Lenovo custom ISO (the lab used another OEM's 9.1.1 ISO)"),
+        T("Lenovo 實機已測一台（XCC2，約 12 分鐘）；多台同時、XCC 第一代與 XCC3 還沒測",
+          "Lenovo hardware tested on one XCC2 server (about 12 min); several at once, XCC and XCC3 not yet"),
+        T("裝完 XCC 不會自動退片：一定要執行 eject", "XCC does not eject the ISO after the install: always run eject"),
         T("BIOS（legacy）開機", "BIOS (legacy) boot"),
         T("實體網卡在韌體階段帶 VLAN tag", "VLAN tagging at the physical NIC firmware stage")],
         size=12, bullet=ORANGE, space_after=8)
@@ -723,8 +723,8 @@ def s_checklist(prs):
     cols = [(T("跟客戶確認", "Confirm with the customer"), TEAL, [
         T("XCC 授權：XCC 要 Enterprise、XCC2 要 Platinum、XCC3 要 Premier",
           "XCC licence: Enterprise on XCC, Platinum on XCC2, Premier on XCC3"),
-        T("開機順序：本機碟排在光碟前面，避免裝完又從 ISO 開機重裝",
-          "Boot order: local disk ahead of the CD, so a finished host does not boot the ISO again"),
+        T("UEFI：Secure Boot 關閉、本機碟排在光碟前面",
+          "UEFI: Secure Boot off, local disk ahead of the CD in the boot order"),
         T("開機碟：M.2 先做 RAID1，install 指定 M.2，避免清到 vSAN 資料碟",
           "Boot disk: M.2 in RAID1, point install at it so vSAN data disks are not wiped"),
         T("ISO：Lenovo custom image，build 對上 VCF 9.1.x BOM", "ISO: Lenovo custom image whose build matches the VCF 9.1.x BOM"),

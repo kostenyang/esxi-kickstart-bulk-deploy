@@ -20,11 +20,19 @@ together with --bmc) ejects what is inserted and reinstalls anyway, but never a 
 the serial / MAC check: correct hosts.csv instead. The port 443 check needs this machine to reach
 the management network; a host that is powered off does not answer.
 
+mount also reads the server's Secure Boot setting and warns when it is on: the installer then
+skips %firstboot, so NTP, SSH, the certificate and the VM Network VLAN are not set. Turn it off
+for the install and back on afterwards. eject removes every medium inserted on that BMC, not only
+this ISO, and lists what it removed.
+
 Credentials: BMC_USER / BMC_PASSWORD env vars, or prompted once (same for all BMCs).
 
 Lenovo XCC needs a higher feature level to mount a remote ISO: Enterprise (XCC),
 Platinum (XCC2) or Premier (XCC3); without it the CD slot (EXT*) is not offered. The ISO URL must be
 reachable from the BMC network (http/https/nfs/cifs).
+
+BMC calls ignore HTTP(S)_PROXY, REQUESTS_CA_BUNDLE and CURL_CA_BUNDLE from the environment:
+a CA bundle there would turn certificate checks back on for self-signed BMCs (use --ca-bundle).
 """
 import argparse
 import concurrent.futures as cf
@@ -42,6 +50,7 @@ import urllib3
 from build_ks_iso import norm_mac, norm_serial
 
 MGMT_PORT = 443                 # ESXi management port used to spot installed hosts
+SB_WARN = "Secure Boot is on: %firstboot will not run"
 
 
 class RedfishError(requests.HTTPError):
@@ -71,6 +80,7 @@ class Bmc:
         self.host = host
         self.base = "https://%s" % host
         self.s = requests.Session()
+        self.s.trust_env = False        # no proxy / CA bundle from env vars: they override verify=False
         self.s.auth = (user, pw)
         self.s.verify = verify
         self.s.headers.update({"Accept": "application/json", "OData-Version": "4.0"})
@@ -205,6 +215,16 @@ class Bmc:
                 "boot_override": "%s/%s" % (boot.get("BootSourceOverrideTarget"), boot.get("BootSourceOverrideEnabled")),
                 "inserted": " ".join(media) or "-"}
 
+    def secure_boot(self):
+        """True / False from Systems/<id>/SecureBoot (SecureBootEnable), None when not reported."""
+        link = (self.get(self.system()).get("SecureBoot") or {}).get("@odata.id")
+        if not link:
+            return None
+        try:
+            return self.get(link).get("SecureBootEnable")
+        except requests.HTTPError:
+            return None
+
     # -- writes
     def insert(self, slot, url):
         sid = slot["@odata.id"]
@@ -336,7 +356,9 @@ def check_iso_url(url):
     if urllib.parse.urlparse(url).scheme.lower() not in ("http", "https"):
         return
     try:
-        r = requests.get(url, headers={"Range": "bytes=0-1023"}, stream=True, timeout=15, verify=False)
+        s = requests.Session()
+        s.trust_env = False             # ask the web server itself, as the BMC does
+        r = s.get(url, headers={"Range": "bytes=0-1023"}, stream=True, timeout=15, verify=False)
         r.close()
     except requests.RequestException as e:
         print("ISO URL check: cannot reach %s from this machine (%s)" % (url, str(e)[:150]))
@@ -362,11 +384,12 @@ def run_one(cmd, host, a, cred, rows):
     slot = b.cd_slot()
     if cmd == "eject":
         ins = [s for s in b.media_slots() if s.get("Inserted")]
+        what = "; ".join("%s %s" % (s.get("Id", "?"), s.get("Image") or "(no image name)") for s in ins)
         if not a.execute:
-            return {"bmc_ip": host, "plan": "eject " + (" ".join(s.get("Id", "?") for s in ins) or "(nothing inserted)")}
+            return {"bmc_ip": host, "plan": "eject " + (what or "(nothing inserted)")}
         for s in ins:
             b.eject(s)
-        return {"bmc_ip": host, "result": "ejected %d" % len(ins)}
+        return {"bmc_ip": host, "result": "ejected %d: %s" % (len(ins), what) if ins else "nothing inserted"}
     # mount
     wrong = wrong_server(b, rows)
     if wrong:                           # not even with --force: the ISO would install another row, or none
@@ -375,20 +398,21 @@ def run_one(cmd, host, a, cred, rows):
     if stop and not a.force:
         return {"bmc_ip": host, "skipped": "; ".join(stop)}
     power = b.get(b.system()).get("PowerState")
+    sb = {"warning": SB_WARN} if b.secure_boot() else {}
     old = [s for s in b.cd_slots() if s.get("Inserted")]
     if old:                             # they are ejected first, so every slot is free again
         slot = min(b.cd_slots(), key=lambda s: not str(s.get("Id", "")).upper().startswith("EXT"))
     if not a.execute:
-        return {"bmc_ip": host, "plan": "%s%sinsert %s into %s; boot once Cd; %s" % (
+        return dict({"bmc_ip": host, "plan": "%s%sinsert %s into %s; boot once Cd; %s" % (
             "FORCED (%s); " % "; ".join(stop) if stop else "",
             "eject %s; " % " ".join(s.get("Id", "?") for s in old) if old else "",
-            a.iso_url, slot.get("Id"), "restart" if power == "On" else "power on")}
+            a.iso_url, slot.get("Id"), "restart" if power == "On" else "power on")}, **sb)
     for s in old:                       # only with --force: never leave an older ISO next to the new one
         b.eject(s)
     b.insert(slot, a.iso_url)
     b.boot_once_cd()
     rtype = "skipped (--no-reset)" if a.no_reset else b.power_cycle()
-    return {"bmc_ip": host, "result": "mounted on %s, boot once Cd, reset %s" % (slot.get("Id"), rtype)}
+    return dict({"bmc_ip": host, "result": "mounted on %s, boot once Cd, reset %s" % (slot.get("Id"), rtype)}, **sb)
 
 
 def main():
@@ -447,6 +471,10 @@ def main():
               "eject it first;\nto reinstall one on purpose, use --bmc <BMC> --force. If the reason is the serial, the MAC "
               "or the bmc_ip,\ncorrect hosts.csv (compare it with the inventory output); --force does not override that."
               % (skipped, len(results)))
+    sb_on = sum("warning" in r for r in results)
+    if sb_on:
+        print("\n%d server(s) have Secure Boot on. The install works, but %%firstboot does not run: no NTP, SSH,\n"
+              "certificate or VM Network VLAN. Turn Secure Boot off before --execute, back on after the install." % sb_on)
     if a.command in ("mount", "eject") and not a.execute:
         print("\n(dry run - add --execute to do it)")
     sys.exit(1 if any("error" in r for r in results) else 0)
