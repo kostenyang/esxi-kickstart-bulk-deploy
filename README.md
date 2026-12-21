@@ -1,3 +1,5 @@
+[English](README.en.md) | **中文**
+
 # esxi-kickstart-bulk-deploy：一顆 ISO 裝多台 ESXi（kickstart + BMC 虛擬媒體）
 
 把客戶的主機清單（hosts.csv）做成**一顆共用的 ESXi 安裝 ISO**。每台伺服器掛同一顆 ISO 開機，
