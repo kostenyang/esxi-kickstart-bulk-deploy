@@ -52,6 +52,10 @@ python xcc_redfish.py inventory --bmc 10.1.1.11,10.1.1.12 --csv inventory.csv
 python build_ks_iso.py --iso <ESXi ISO> --hosts hosts.csv --site site.json --out out
 
 # 4. 把 out\*.iso 放到 web server（見下方「web server」），先確認回 206
+#    再測 BMC 抓不抓得到：每個 BMC 網段挑一台，掛「原廠 ISO」再退掉。--no-reset 不會重開主機；
+#    原廠 ISO 不會自動安裝，萬一主機剛好重開也不會被重裝。web server 的紀錄要看得到這幾個 BMC 的 IP
+python xcc_redfish.py mount --hosts hosts.csv --bmc <每個網段一台> --iso-url http://<web>/<原廠 ISO> --execute --no-reset
+python xcc_redfish.py eject --hosts hosts.csv --bmc <每個網段一台> --execute
 
 # 5. 掛載＋開機：先試裝一台，先看計畫（dry run），確認後加 --execute
 #    !! --execute 會把主機強制重開並從 ISO 重裝；已經裝好的會跳過，見下方「mount 的防呆」
@@ -63,7 +67,8 @@ python xcc_redfish.py mount --hosts hosts.csv --bmc <第一台的 BMC> --iso-url
 python xcc_redfish.py mount --hosts hosts.csv --iso-url http://<web>/<iso>
 python xcc_redfish.py mount --hosts hosts.csv --iso-url http://<web>/<iso> --execute
 
-# 6. 等安裝與 firstboot 完成（firstboot 最後會自動重開一次；nested VM 從開機到完成約 3 分鐘，
+# 6. 等安裝與 firstboot 完成（主機共重開兩次：裝完一次、firstboot 最後一次。
+#    第二次開完才驗證，太早跑會看到 443 unreachable，或 ntp / ssh 是 FAIL；nested VM 從開機到完成約 3 分鐘，
 #    實體機還要再加上 POST 的時間）
 
 # 7. 驗證（build 填 VCF BOM 的 ESXi build）；會檢查檔案裡的每一台，
@@ -77,6 +82,23 @@ python xcc_redfish.py eject --hosts hosts.csv --execute
 ```
 
 BMC 帳密用 `BMC_USER` / `BMC_PASSWORD` 環境變數，或執行時輸入（所有 BMC 用同一組）。
+
+### 台數多的時候：分批做
+
+ISO 只要一顆（用完整的 hosts.csv 做），安裝用小一點的 CSV 分批跑，例如一個機櫃一個檔，標題列跟 hosts.csv 一樣。
+每一批做完這 5 步、驗證都過，再做下一批：
+
+| 步驟 | 指令 | 要看到 |
+|---|---|---|
+| 1. 確認 IP 沒人用 | ping 這一批的管理 IP | 都沒有回應 |
+| 2. 看計畫 | `mount --hosts rack01.csv --iso-url <URL>` | 每台都是 `insert ...`，沒有 `skipped` / `error` / `warning` |
+| 3. 安裝（會重開並重裝主機） | 同一行加 `--execute` | 每台都是 `mounted on ...`，主機重開兩次 |
+| 4. 驗證 | `verify_hosts.py --hosts rack01.csv ...` | `0 FAIL` |
+| 5. 退片 | `eject --hosts rack01.csv`，再加 `--execute` | 每台都是 `ejected ...` |
+
+- 第一批先只裝 1 台。換到另一個機房或 BMC 網段時，也先裝 1 台。
+- 開工前對整份 hosts.csv 跑一次不加 `--execute` 的 `mount`，可以先抓出序號不對、BMC 連不到、Secure Boot 沒關的主機。
+- 後來才補進 hosts.csv 的主機，原本的 ISO 不認得，要重做一顆不同檔名的 ISO。
 
 ### mount 的防呆
 
@@ -239,6 +261,12 @@ python xcc_redfish.py mount --hosts hosts.csv --bmc <這台的 BMC> --iso-url ht
 |---|---|
 | 只有 M.2 是 NVMe，其他碟都在 RAID 卡後面 | `--firstdisk=nvme_pcie --overwritevmfs`（實機測過：M.2 NVMe 2-Bay RAID Kit） |
 | 資料碟也是 NVMe（例如 vSAN） | 不能用 `nvme_pcie`；改用 `--firstdisk=<M.2 的型號字串> --overwritevmfs` 或 `--disk=<裝置名>`（型號含空白要先測） |
+
+- 型號要**整串一樣**（不分大小寫），只寫一部分會找不到碟，安裝會停住、不會動到硬碟。
+- 型號有空白要加雙引號，在 `site.json` 寫成 `"install": "--firstdisk=\"MODEL NAME\" --overwritevmfs"`。
+  沒加的話 `build_ks_iso.py` 會擋下來。（比對規則來自 9.1.1 安裝程式的原始碼；用型號選碟還沒在實機試過）
+- 查型號：主機從原廠 ISO 開機，按 Alt+F1 用 root 登入（密碼空白），執行 `localcli storage core device list` 看 Model。不要往下選碟安裝。
+- 有兩顆 M.2 要做 RAID1 的話，先做好再查型號；沒做的話只會裝在其中一顆，沒有備援。
 
 不要在條件後面加 `,local`：找不到指定的碟時，會改裝到其他本機碟。
 

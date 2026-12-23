@@ -28,6 +28,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import sys
 
 TOOL = "esxi-bulk-install/build_ks_iso.py"
@@ -206,12 +207,31 @@ def check_site(site):
     if not site["ntp_servers"]:
         errors.append("site: ntp_servers is empty (VCF needs NTP)")
     for k in ("install", "extra_kernelopt"):
-        if not SAFE_RE.match(site[k]) or "\n" in site[k]:
+        v = site[k].replace('"', "") if k == "install" else site[k]
+        if not SAFE_RE.match(v) or "\n" in v:
             errors.append("site: %s has unsupported characters" % k)
+    errors += check_install(site["install"])
     h = site["root_password_hash"]
     if h and not h.startswith("$6$"):
         errors.append("site: root_password_hash must be a SHA-512 crypt ($6$...) hash")
     return errors
+
+
+def check_install(line):
+    """The installer splits this line with shlex: a disk model that contains spaces needs double
+    quotes. Without them it only warns about the extra word, looks for a disk named after the first
+    word, finds none and stops - on every host."""
+    try:
+        tokens = shlex.split(line)
+    except ValueError:
+        return ['site: install has an unclosed "']
+    prev = "--"
+    for t in tokens:
+        if not t.startswith("--") and (not prev.startswith("--") or "=" in prev or prev == "--"):
+            return ['site: install: %r is not an option. A value with spaces needs double quotes, '
+                    'in site.json: "install": "--firstdisk=\\"MODEL NAME\\" --overwritevmfs"' % t]
+        prev = t
+    return []
 
 
 # ---------------------------------------------------------------- kickstart
@@ -443,7 +463,7 @@ def main():
                                                        h["vlan"], h["mgmt_nic"], ident))
     print("install: %s" % site["install"])
     fd = re.search(r"--firstdisk(?:=(\S+))?", site["install"])
-    if fd and fd.group(1) in (None, "local"):
+    if fd and (fd.group(1) or "local").strip('"') == "local":
         print("WARNING: --firstdisk=local takes the FIRST local disk. On servers with M.2 boot + NVMe/SAS data")
         print("         disks, set 'install' to the boot device (e.g. --firstdisk=<model>) or a data disk may be wiped.")
 

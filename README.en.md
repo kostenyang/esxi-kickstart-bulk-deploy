@@ -59,6 +59,11 @@ python xcc_redfish.py inventory --bmc 10.1.1.11,10.1.1.12 --csv inventory.csv
 python build_ks_iso.py --iso <ESXi ISO> --hosts hosts.csv --site site.json --out out
 
 # 4. Put out\*.iso on the web server (see "Web server" below) and check that it returns 206
+#    Then check that the BMCs can fetch from it: on one server per BMC subnet, mount the vendor ISO and eject it.
+#    --no-reset does not restart the host, and the vendor ISO does not install by itself, so nothing is reinstalled
+#    even if the host happens to restart. The web server log must show the IPs of these BMCs
+python xcc_redfish.py mount --hosts hosts.csv --bmc <one per subnet> --iso-url http://<web>/<vendor ISO> --execute --no-reset
+python xcc_redfish.py eject --hosts hosts.csv --bmc <one per subnet> --execute
 
 # 5. Mount and boot: install one host first. Read the plan (dry run) first, then add --execute
 #    !! --execute force-restarts the host and reinstalls it from the ISO; installed hosts are skipped,
@@ -73,8 +78,9 @@ python xcc_redfish.py mount --hosts hosts.csv --bmc <BMC of the first host> --is
 python xcc_redfish.py mount --hosts hosts.csv --iso-url http://<web>/<iso>
 python xcc_redfish.py mount --hosts hosts.csv --iso-url http://<web>/<iso> --execute
 
-# 6. Wait for the install and firstboot to finish (firstboot restarts the host once at the end; a nested VM takes
-#    about 3 minutes from boot to finish, and physical servers add their POST time)
+# 6. Wait for the install and firstboot to finish (the host restarts twice: after the install, and at
+#    the end of firstboot). Verify after the second restart; too early shows 443 unreachable, or FAIL for ntp / ssh.
+#    A nested VM takes about 3 minutes from boot to finish, and physical servers add their POST time
 
 # 7. Verify (set the build to the ESXi build in the VCF BOM). It checks every host in the file,
 #    so for the trial host save a CSV with only that row (for example trial.csv) and run it on that
@@ -89,6 +95,23 @@ python xcc_redfish.py eject --hosts hosts.csv --execute
 ```
 
 BMC credentials come from the `BMC_USER` / `BMC_PASSWORD` environment variables, or are entered at run time (one set for all BMCs).
+
+### Many hosts: work in batches
+
+One ISO is enough (build it from the full hosts.csv). Install with smaller CSV files, for example one file per rack, with
+the same header row as hosts.csv. Finish these 5 steps and pass verification before you start the next batch:
+
+| Step | Command | Expected |
+|---|---|---|
+| 1. Check that the IPs are free | ping the management IPs of this batch | no replies |
+| 2. Read the plan | `mount --hosts rack01.csv --iso-url <URL>` | every host shows `insert ...`, no `skipped` / `error` / `warning` |
+| 3. Install (restarts and reinstalls the hosts) | the same line with `--execute` | every host shows `mounted on ...`; the hosts restart twice |
+| 4. Verify | `verify_hosts.py --hosts rack01.csv ...` | `0 FAIL` |
+| 5. Eject | `eject --hosts rack01.csv`, then with `--execute` | every host shows `ejected ...` |
+
+- In the first batch install only 1 host first. Do the same when you move to another site or BMC subnet.
+- Before you start, run `mount` without `--execute` on the full hosts.csv. It finds wrong serials, unreachable BMCs and hosts with Secure Boot on.
+- An existing ISO does not know hosts added to hosts.csv later. Build a new ISO with a different file name for them.
 
 ### mount safety checks
 
@@ -256,7 +279,13 @@ Before going live, check the disk order on one server and set `install` to the b
 | Case | `install` |
 |---|---|
 | Only the M.2 is NVMe; all other disks are behind the RAID controller | `--firstdisk=nvme_pcie --overwritevmfs` (tested on hardware: M.2 NVMe 2-Bay RAID Kit) |
-| The data disks are NVMe too (for example vSAN) | `nvme_pcie` cannot be used; use `--firstdisk=<M.2 model string> --overwritevmfs` or `--disk=<device name>` (test first if the model string contains spaces) |
+| The data disks are NVMe too (for example vSAN) | `nvme_pcie` cannot be used; use `--firstdisk=<M.2 model string> --overwritevmfs` or `--disk=<device name>` |
+
+- The **whole** model string must match (not case-sensitive). With only part of it no disk is found, and the install stops without touching a disk.
+- Put a model that contains spaces in double quotes, in `site.json`: `"install": "--firstdisk=\"MODEL NAME\" --overwritevmfs"`.
+  Without the quotes `build_ks_iso.py` stops with an error. (The matching rule comes from the 9.1.1 installer source; selecting a disk by model has not been tried on hardware yet.)
+- To find the model: boot the server from the vendor ISO, press Alt+F1, log in as root (empty password) and run `localcli storage core device list`. Do not continue to the disk selection.
+- If two M.2 disks should be RAID1, create the array before you look up the model. Without it ESXi is installed on one of them, with no redundancy.
 
 Do not add `,local` after the condition: if the named disk is not found, the installer would fall back to another local disk.
 
