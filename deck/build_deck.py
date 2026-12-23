@@ -420,19 +420,19 @@ def s_match(prs):
     box(sl, 5.77, 4.25, 2.3, 1.0, [(T("不寫 install", "No install line"), {"bold": True, "space_after": 0}),
                                     (T("安裝停止，畫面顯示序號與 MAC，不動磁碟", "Installer stops, shows serial + MAC, disks untouched"), {"size": 10})],
         fill=WHITE, line=CRIMSON, line_w=1.5, size=12)
-    box(sl, 8.5, 1.55, 4.2, 0.55, [T("為什麼用「不給 install」來擋？", "Why block with a missing install line?")],
+    box(sl, 8.5, 1.55, 4.2, 0.55, [T("清單外的主機不會被安裝", "Hosts not on the list are never installed")],
         fill=GOLD, color=NAVY, bold=True, size=13, radius=0.05)
     text(sl, 8.6, 2.2, 4.05, 2.3, [
-        T("ESXi 9.1 安裝程式遇到不認得的 kickstart 指令只會跳警告，然後改用 DHCP 繼續安裝。",
-          "The ESXi 9.1 installer only warns about unknown kickstart commands and keeps installing with DHCP."),
-        T("只有缺少 install 指令時才會真的停下來，所以清單外的主機一律不給 install。",
-          "It stops only when the install command is missing, so hosts not on the list never get one.")],
+        T("安裝會停在「Install method not set」，硬碟不會被動到。",
+          "The install stops at \"Install method not set\" and no disk is touched."),
+        T("把畫面上的序號或 MAC 補進 hosts.csv，重做 ISO 就能裝。",
+          "Add the serial or MAC shown on screen to hosts.csv and rebuild the ISO to install it.")],
         size=12, bullet=GOLD, space_after=8)
-    box(sl, 8.5, 3.85, 4.2, 0.5, [T("其他實測發現", "Other findings")], fill=TEAL, color=WHITE, bold=True, size=13, radius=0.05)
+    box(sl, 8.5, 3.85, 4.2, 0.5, [T("比對規則", "Matching rules")], fill=TEAL, color=WHITE, bold=True, size=13, radius=0.05)
     text(sl, 8.6, 4.45, 4.05, 1.5, [
-        T("安裝環境沒有 tr 指令，字串處理改用 awk", "No tr in the installer environment; use awk"),
-        T("%pre 產生的設定檔用 %include 帶進主段落", "%pre writes a file that the main section %includes"),
-        T("序號讀不到時自動改用 MAC 比對", "Falls back to MAC when no serial is found")],
+        T("先比序號，比不到再用 MAC 比對", "Serial first; MAC is used when the serial does not match"),
+        T("序號不分大小寫，空白會忽略", "Serials ignore upper / lower case and spaces"),
+        T("MAC 填伺服器任一張網卡，不是 XCC 的 MAC", "Use the MAC of any server NIC, not the XCC MAC")],
         size=12, bullet=TEAL, space_after=6)
 
 
@@ -456,8 +456,8 @@ def s_firstboot(prs):
             bold=True, size=16, margin=0)
         text(sl, x + 1.0, y + 0.28, 2.7, 0.5, [h], size=16, bold=True, color=TEAL, anchor=MSO_ANCHOR.MIDDLE)
         text(sl, x + 0.28, y + 1.0, 3.35, 0.75, [d], size=13)
-    box(sl, 0.65, 5.85, 12.05, 0.6, [T("執行紀錄：/scratch/log/ksiso-firstboot.log（9.x 的 /var/log 是 ramdisk，重開就會清掉）",
-                                       "Log: /scratch/log/ksiso-firstboot.log (/var/log is a ramdisk on 9.x and is cleared at reboot)")],
+    box(sl, 0.65, 5.85, 12.05, 0.6, [T("執行紀錄：/scratch/log/ksiso-firstboot.log",
+                                       "Log: /scratch/log/ksiso-firstboot.log")],
         fill=TINT, size=12, radius=0.05)
 
 
@@ -535,8 +535,8 @@ def s_webserver(prs):
          [T("XCC 用 HTTPFS 分段讀 ISO；nginx、IIS、Apache 預設都支援",
             "XCC reads the ISO in pieces (HTTPFS); nginx, IIS and Apache do Range by default")]),
         (CRIMSON, T("別用 python -m http.server", "Not python -m http.server"),
-         [T("它不理 Range，每次都回整個檔案（Python 3.14 也一樣）",
-            "It ignores Range and always sends the whole file (still so in Python 3.14)")]),
+         [T("它不支援 Range，每次都回整個檔案",
+            "It does not support Range and always sends the whole file")]),
         (TEAL, T("裝不了套件：serve_iso.py", "No packages? serve_iso.py"),
          [T("只用 Python 內建模組（3.6+）", "Standard library only (Python 3.6+)"),
           T("--allow 只開給 BMC 網段", "--allow limits clients to the BMC network")]),
@@ -698,22 +698,20 @@ def s_lab(prs):
         box(sl, x, 1.6, 2.85, 0.08, fill=c, shape=MSO_SHAPE.RECTANGLE)
         text(sl, x + 0.15, 1.85, 2.55, 0.65, [big], size=26, bold=True, color=c, align=PP_ALIGN.CENTER)
         text(sl, x + 0.15, 2.6, 2.55, 0.65, [d], size=12, align=PP_ALIGN.CENTER)
-    box(sl, 0.65, 3.65, 5.9, 0.5, [T("ESXi 9.1 安裝環境的發現", "What we learned about the ESXi 9.1 installer")],
+    box(sl, 0.65, 3.65, 5.9, 0.5, [T("已經測過", "Tested")],
         fill=TEAL, color=WHITE, bold=True, size=13, radius=0.05)
     text(sl, 0.75, 4.3, 5.75, 2.3, [
-        T("沒有 tr 指令，字串處理改用 awk", "No tr command; use awk for string handling"),
-        T("不認得的 kickstart 指令只會警告，然後改用 DHCP 繼續裝", "Unknown kickstart commands only warn; install continues on DHCP"),
-        T("缺 install 指令才會停止安裝", "Only a missing install command stops the install"),
-        T("/var/log 是 ramdisk，紀錄另存到 /scratch/log", "/var/log is a ramdisk; keep logs in /scratch/log")],
+        T("Lab：用序號比對，自動裝好並套用固定 IP、hostname、VLAN", "Lab: matched by serial, installed with static IP, hostname and VLAN"),
+        T("Lab：NTP、SSH、憑證在第一次開機時設定完成", "Lab: NTP, SSH and certificate set at first boot"),
+        T("Lenovo 實機一台（XCC2）：約 12 分鐘裝完，沒有人工操作", "One Lenovo server (XCC2): installed in about 12 min with no manual steps")],
         size=12, bullet=TEAL, space_after=8)
     box(sl, 6.8, 3.65, 5.9, 0.5, [T("尚未驗證，上線時要確認", "Not yet verified; confirm at go-live")],
         fill=ORANGE, color=WHITE, bold=True, size=13, radius=0.05)
     text(sl, 6.9, 4.3, 5.75, 2.3, [
-        T("Lenovo 實機已測一台（XCC2，約 12 分鐘）；多台同時、XCC 第一代與 XCC3 還沒測",
-          "Lenovo hardware tested on one XCC2 server (about 12 min); several at once, XCC and XCC3 not yet"),
-        T("裝完 XCC 不會自動退片：一定要執行 eject", "XCC does not eject the ISO after the install: always run eject"),
+        T("多台同時安裝、XCC 第一代與 XCC3", "Several servers at once, first-generation XCC and XCC3"),
         T("BIOS（legacy）開機", "BIOS (legacy) boot"),
-        T("實體網卡在韌體階段帶 VLAN tag", "VLAN tagging at the physical NIC firmware stage")],
+        T("實體網卡在韌體階段帶 VLAN tag", "VLAN tagging at the physical NIC firmware stage"),
+        T("注意：實機裝完 XCC 沒有自動退片，一定要執行 eject", "Note: XCC did not eject the ISO after the install; always run eject")],
         size=12, bullet=ORANGE, space_after=8)
 
 

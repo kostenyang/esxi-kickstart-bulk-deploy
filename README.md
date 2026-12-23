@@ -163,7 +163,7 @@ ISO 是 **XCC 自己去抓的**，不是跳板機、也不是伺服器的 OS。�
 **條件**
 - 只放靜態檔案；**要支援 HTTP Range**（XCC 用 HTTP FUSE 檔案系統分段讀 ISO，要回 `206 Partial Content`）。
   nginx / IIS / Apache 預設都支援；**IIS 要另外加 `.iso` 的 MIME 類型**，不然回 404。
-- **不要用 `python -m http.server`**：它不理 Range、每次都回整個檔案（Python 3.14 也一樣）。
+- **不要用 `python -m http.server`**：它不理 Range、每次都回整個檔案。
 - 用 HTTP 最省事；Lenovo 文件提醒 HTTPS 搭 IIS 產的憑證掛載可能出錯。
 - XCC 帳號要有 Remote Console 與 Remote Disk Access 權限。
 - 檔名用英數、不要空白；Linux 分大小寫，URL 要跟檔名一致。
@@ -210,8 +210,7 @@ copy out\<iso> C:\inetpub\wwwroot\iso\
 curl -s -o /dev/null -w '%{http_code}\n' -r 0-1023 http://<web server>:8080/esxi-ks.iso
 ```
 
-實測（2026-12-14）：`serve_iso.py` 在 Windows（Python 3.14）與 Ubuntu 20.04（Python 3.8）上，
-8 條 keep-alive 連線同時隨機 Range 讀 800–1200 次，內容逐位元組比對 0 錯誤；Python 3.6 只做過語法檢查。
+`serve_iso.py` 在 Windows（Python 3.14）與 Ubuntu 20.04（Python 3.8）上測過；Python 3.6 還沒實際跑過。
 XCC 實機只測過 IIS（2026-12-16，見下方「實機測試」）；`serve_iso.py` 還沒搭 XCC 測過，
 第一次用時看它的紀錄有沒有 `started reading ... by Range`。
 
@@ -248,9 +247,6 @@ python xcc_redfish.py mount --hosts hosts.csv --bmc <這台的 BMC> --iso-url ht
 不先退片的話，`mount` 會因為舊 ISO 還掛著而跳過這台。
 舊 ISO 先別從 web server 刪掉，其他還在安裝的主機用的是舊網址。
 
-（ESXi 9.1 安裝程式對「不認得的指令」只給警告、會改用 DHCP 繼續裝，所以不能靠寫一行無效指令來擋，
-一定要用「缺 install 指令」這種會中止的錯誤。）
-
 ## ⚠ 安裝碟
 
 預設 `--firstdisk=local --overwritevmfs` 會挑**第一顆本機碟**。ThinkSystem 常見 M.2 開機碟 + NVMe/SAS 資料碟，
@@ -264,7 +260,7 @@ python xcc_redfish.py mount --hosts hosts.csv --bmc <這台的 BMC> --iso-url ht
 
 - 型號要**整串一樣**（不分大小寫），只寫一部分會找不到碟，安裝會停住、不會動到硬碟。
 - 型號有空白要加雙引號，在 `site.json` 寫成 `"install": "--firstdisk=\"MODEL NAME\" --overwritevmfs"`。
-  沒加的話 `build_ks_iso.py` 會擋下來。（比對規則來自 9.1.1 安裝程式的原始碼；用型號選碟還沒在實機試過）
+  沒加的話 `build_ks_iso.py` 會擋下來。（用型號選碟還沒在實機試過）
 - 查型號：主機從原廠 ISO 開機，按 Alt+F1 用 root 登入（密碼空白），執行 `localcli storage core device list` 看 Model。不要往下選碟安裝。
 - 有兩顆 M.2 要做 RAID1 的話，先做好再查型號；沒做的話只會裝在其中一顆，沒有備援。
 
@@ -275,19 +271,15 @@ python xcc_redfish.py mount --hosts hosts.csv --bmc <這台的 BMC> --iso-url ht
 `build_ks_iso.py --ks-only` 只輸出 `KS.CFG`。放到 HTTP 伺服器，PXE 的 `boot.cfg` 改成
 `kernelopt=runweasel ks=http://<server>/KS.CFG`，所有主機共用同一份，身分一樣由 `%pre` 判斷。
 
-## ESXi 9.x kickstart 實測重點（2026-12-10，9.1.1 build 25714478）
+## 安裝時會看到的狀況（2026-12-10 在 ESXi 9.1.1 build 25714478 實測）
 
-- 安裝環境的 `%pre` **沒有 `tr`**（`tr: not found`），`sed` 也不支援 `\U`；大小寫與去空白改用 `awk`
-  （`toupper` / `gsub`）。`localcli`、`grep -o -E`、`awk` 都能用。
-- `%pre` 讀序號用 `localcli hardware platform get`、讀 MAC 用 `localcli network nic list`，兩者在 `%pre` 都正常。
-- **不認得的指令只是警告**：畫面顯示警告約 30 秒後，會用 DHCP 繼續安裝。
-- 沒有 `install` 指令就會出現 Error「Install method not set」並停止；按 Enter 只會顯示
+- 不在清單的主機會出現 Error「Install method not set」並停止；按 Enter 只會顯示
   「The system was not installed correctly」，不會開始安裝。
 - `reboot`（沒加 `--noeject`）會在安裝完成後送出退片指令；nested VM 重開機後直接從硬碟啟動。
   **XCC 實機上沒有退掉**（見下方「實機測試」）：開機順序光碟在本機碟前面的話，裝完可能又從 ISO 開機、一直重裝。
   先把本機碟排在光碟前面（`mount` 設的是一次性光碟開機，不受影響），試裝第一台時盯著裝完那次重開機。
 - 安裝時的 `%pre` 診斷紀錄在 `/tmp/ksiso-pre.err`（按 Alt+F1 用 root 登入，密碼空白）。
-- 裝好的系統上 `/var/log` 是 ramdisk，重開就會清掉；firstboot 紀錄會另外複製到 `/scratch/log/ksiso-firstboot.log`（在 OSDATA 上）。
+- 裝好後的 firstboot 紀錄看 `/scratch/log/ksiso-firstboot.log`（`/var/log` 的那份重開機後會清掉）。
 - 已在 nested VM 上驗證過的流程：不在清單 → 停止安裝；序號比對成功 → 安裝 → firstboot → 重開 → `verify_hosts.py`。
   Lenovo 實機與 XCC 的結果見下一節。
 
@@ -302,7 +294,7 @@ M.2 NVMe 2-Bay RAID Kit 當開機碟（另有 7 顆 SAS / SATA 在 RAID 卡後�
 - 裝完 FQDN、憑證 CN、NTP 設定正確，bootbank 在 M.2（`--firstdisk=nvme_pcie`）。
 - **沒有自動退片**：firstboot 完成約 20 分鐘後 eject 退掉 2 個媒體（各是什麼沒確認）。主機沒有又從 ISO 開機。
 - 還沒測：`verify_hosts.py`（沒接線）、多台同時安裝、Secure Boot 開啟、XCC 第一代與 XCC3、`serve_iso.py` 搭 XCC。
-  `warning` 欄、eject 列出插槽、不讀環境變數這三項是測試之後依回饋加的，只用模擬 BMC 測過。
+  `warning` 欄、eject 列出插槽、不讀環境變數這三項是測試之後加的，還沒在實機試過。
 
 ## 簡報（deck/）
 
@@ -313,7 +305,7 @@ M.2 NVMe 2-Bay RAID Kit 當開機碟（另有 7 顆 SAS / SATA 在 RAID 卡後�
 
 ## 逐步手冊（manual/）
 
-- `ESXi-Bulk-Install-XCC-Step-by-Step_zh.docx` / `_en.docx`：截圖版逐步手冊，各附一份 `.pdf`（中文 18 頁、英文 16 頁）。
+- `ESXi-Bulk-Install-XCC-Step-by-Step_zh.docx` / `_en.docx`：截圖版逐步手冊，各附一份 `.pdf`（中文 17 頁、英文 16 頁）。
 - 安裝畫面與指令輸出來自 2026-12-14 在 nested ESXi 上重跑的實測：一台在清單內（用序號比對到，3 分 36 秒裝好），一台不在清單內（停在 `Install method not set`）。
 - XCC 那一步只有指令與說明、沒有截圖（lab 沒有 XCC，實測用 vCenter 掛 ISO 代替）；ISO 用的是 Dell 9.1.1 custom image，客戶請換同 build 的 Lenovo custom image。
 - 手冊的產生程式與截圖原檔不在 repo 裡。改了工具行為一樣要回頭改手冊。

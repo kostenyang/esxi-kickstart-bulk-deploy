@@ -179,7 +179,7 @@ The hosts' management network does not need to reach the web server, and no DHCP
 - Static files only; **HTTP Range must be supported** (XCC reads the ISO in pieces through an HTTP FUSE file system and
   needs `206 Partial Content`). nginx / IIS / Apache support it by default; **IIS also needs a MIME type for `.iso`**,
   otherwise it returns 404.
-- **Do not use `python -m http.server`**: it ignores Range and always sends the whole file (Python 3.14 too).
+- **Do not use `python -m http.server`**: it ignores Range and always sends the whole file.
 - HTTP is the simplest. Lenovo documentation warns that HTTPS with a certificate created by IIS may fail to mount.
 - The XCC account needs the Remote Console and Remote Disk Access privileges.
 - Use letters and digits in file names, no spaces. Linux is case-sensitive, so the URL must match the file name exactly.
@@ -228,9 +228,8 @@ progress line every 64 MiB (`-v` logs every request). Ports below 1024 need root
 curl -s -o /dev/null -w '%{http_code}\n' -r 0-1023 http://<web server>:8080/esxi-ks.iso
 ```
 
-Test (2026-12-14): `serve_iso.py` on Windows (Python 3.14) and Ubuntu 20.04 (Python 3.8), with 8 keep-alive connections
-doing 800-1200 random Range reads at the same time; a byte-by-byte comparison found 0 errors. Python 3.6 was only
-syntax-checked. With real XCC hardware only IIS has been tested (2026-12-16, see "Hardware test on Lenovo" below); `serve_iso.py`
+`serve_iso.py` was tested on Windows (Python 3.14) and Ubuntu 20.04 (Python 3.8); it has not been run on Python 3.6 yet.
+With real XCC hardware only IIS has been tested (2026-12-16, see "Hardware test on Lenovo" below); `serve_iso.py`
 has not been tested with XCC yet, so the first time you use it, check its log for `started reading ... by Range`.
 
 ## hosts.csv
@@ -267,9 +266,6 @@ python xcc_redfish.py mount --hosts hosts.csv --bmc <BMC of this server> --iso-u
 Without the eject, `mount` skips this server because the old ISO is still mounted.
 Do not delete the old ISO from the web server yet: other hosts that are still installing use the old URL.
 
-(The ESXi 9.1 installer only warns about an unknown command and continues with DHCP, so writing an invalid command
-cannot stop it; it has to be an error that aborts, such as a missing install command.)
-
 ## ⚠ Install disk
 
 The default `--firstdisk=local --overwritevmfs` picks the **first local disk**. ThinkSystem servers often have an M.2 boot
@@ -283,7 +279,7 @@ Before going live, check the disk order on one server and set `install` to the b
 
 - The **whole** model string must match (not case-sensitive). With only part of it no disk is found, and the install stops without touching a disk.
 - Put a model that contains spaces in double quotes, in `site.json`: `"install": "--firstdisk=\"MODEL NAME\" --overwritevmfs"`.
-  Without the quotes `build_ks_iso.py` stops with an error. (The matching rule comes from the 9.1.1 installer source; selecting a disk by model has not been tried on hardware yet.)
+  Without the quotes `build_ks_iso.py` stops with an error. (Selecting a disk by model has not been tried on hardware yet.)
 - To find the model: boot the server from the vendor ISO, press Alt+F1, log in as root (empty password) and run `localcli storage core device list`. Do not continue to the disk selection.
 - If two M.2 disks should be RAID1, create the array before you look up the model. Without it ESXi is installed on one of them, with no redundancy.
 
@@ -294,13 +290,9 @@ Do not add `,local` after the condition: if the named disk is not found, the ins
 `build_ks_iso.py --ks-only` writes only `KS.CFG`. Put it on an HTTP server and change the PXE `boot.cfg` to
 `kernelopt=runweasel ks=http://<server>/KS.CFG`. All hosts share one file, and `%pre` still decides which host is which.
 
-## ESXi 9.x kickstart test findings (2026-12-10, 9.1.1 build 25714478)
+## What you will see during the install (tested 2026-12-10 on ESXi 9.1.1 build 25714478)
 
-- The installer's `%pre` environment has **no `tr`** (`tr: not found`), and `sed` does not support `\U`; use `awk`
-  (`toupper` / `gsub`) for case and whitespace. `localcli`, `grep -o -E` and `awk` all work.
-- `%pre` reads the serial with `localcli hardware platform get` and the MACs with `localcli network nic list`; both work in `%pre`.
-- **An unknown command is only a warning**: the screen shows the warning for about 30 seconds, then the install continues with DHCP.
-- Without an `install` command the installer shows the error "Install method not set" and stops; pressing Enter only
+- A host that is not in the list shows the error "Install method not set" and stops; pressing Enter only
   shows "The system was not installed correctly" and does not start an install.
 - `reboot` (without `--noeject`) sends an eject command after the install finishes; a nested VM then boots straight from disk.
   **On real XCC hardware the ISO was not ejected** (see "Hardware test on Lenovo" below): if the CD is before the local disk in the
@@ -308,8 +300,7 @@ Do not add `,local` after the condition: if the named disk is not found, the ins
   Put the local disk before the CD first (`mount` sets a one-time CD boot, so it is not affected), and watch the restart
   after the install of the first trial host.
 - The `%pre` diagnostic log during the install is `/tmp/ksiso-pre.err` (press Alt+F1 and log in as root with an empty password).
-- On the installed system `/var/log` is a ramdisk and is cleared at restart; the firstboot log is also copied to
-  `/scratch/log/ksiso-firstboot.log` (on OSDATA).
+- After the install, read the firstboot log in `/scratch/log/ksiso-firstboot.log` (the copy in `/var/log` is cleared at restart).
 - Flows verified on nested VMs: not in the list → install stops; serial matched → install → firstboot → restart → `verify_hosts.py`.
   Results on Lenovo hardware with XCC are in the next section.
 
@@ -326,7 +317,7 @@ Windows Server + IIS. The host's NICs were not cabled.
   one was was not checked). The host did not boot from the ISO again.
 - Not tested yet: `verify_hosts.py` (no cabling), several hosts at once, Secure Boot on, first-generation XCC and XCC3,
   `serve_iso.py` with XCC. The `warning` column, the slot list in eject and ignoring the environment variables were added
-  after the test based on feedback, and have been tested only with the simulated BMC.
+  after the test and have not been tried on hardware yet.
 
 ## Slides (deck/)
 
@@ -339,7 +330,7 @@ Windows Server + IIS. The host's NICs were not cabled.
 ## Step-by-step guide (manual/)
 
 - `ESXi-Bulk-Install-XCC-Step-by-Step_zh.docx` / `_en.docx`: step-by-step guide with screenshots, each with a `.pdf`
-  (Chinese 18 pages, English 16 pages).
+  (Chinese 17 pages, English 16 pages).
 - The installer screens and command output come from a rerun on nested ESXi on 2026-12-14: one host in the list
   (matched by serial, installed in 3 min 36 s) and one host not in the list (stopped at `Install method not set`).
 - The XCC step has commands and explanations but no screenshots (the lab has no XCC; the test mounted the ISO through
