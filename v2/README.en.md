@@ -135,6 +135,10 @@ The hosts' management network does not need to reach the web server; no DHCP / P
 ```bash
 # A. Linux with nginx (RHEL / Rocky)
 python3 make_cert.py --name <web server IP> --out cert      # or make it on the jump host and copy it over
+#    With an old system cryptography (< 3.0, e.g. Ubuntu 20.04 / RHEL 8) only web.crt / web.key are written, enough for nginx;
+#    or use openssl directly (OpenSSL 1.1.1+):
+#    openssl req -x509 -newkey rsa:2048 -sha256 -days 365 -nodes -keyout cert/web.key -out cert/web.crt \
+#      -subj "/CN=<web server IP>" -addext "subjectAltName=IP:<web server IP>"
 sudo dnf install -y nginx
 sudo mkdir -p /etc/nginx/ksiso && sudo cp cert/web.crt cert/web.key /etc/nginx/ksiso/
 sudo chmod 600 /etc/nginx/ksiso/web.key
@@ -149,10 +153,11 @@ server {
 EOF
 sudo cp esxi-ks.iso /usr/share/nginx/html/
 sudo restorecon -Rv /etc/nginx/ksiso /usr/share/nginx/html   # SELinux
-sudo nginx -t && sudo systemctl enable --now nginx
+sudo nginx -t && sudo systemctl enable nginx && sudo systemctl restart nginx   # Ubuntu starts nginx at install; restart loads 443
 sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=<BMC network/prefix> service name=https accept'
 sudo firewall-cmd --reload
-#    Ubuntu: sudo apt install -y nginx; config in /etc/nginx/conf.d/, files in /var/www/html/ (change the root line)
+#    Ubuntu: sudo apt install -y nginx; config in /etc/nginx/conf.d/, files in /var/www/html/ (change the root line);
+#    no SELinux / firewalld; ufw is off by default, if on: sudo ufw allow from <BMC network/prefix> to any port 443 proto tcp
 
 # B. With Docker (same ksiso.conf, paths under /etc/nginx/ksiso/...)
 docker run -d --name ksiso -p 443:443 -v /srv/iso:/usr/share/nginx/html:ro \
@@ -177,6 +182,8 @@ New-WebBinding -Name "Default Web Site" -Protocol https -Port 443
 (Get-WebBinding -Name "Default Web Site" -Protocol https).AddSslCertificate($c.Thumbprint, "my")
 New-NetFirewallRule -DisplayName "ksiso https" -Direction Inbound -Protocol TCP -LocalPort 443 -RemoteAddress <BMC network/prefix> -Action Allow
 #    The URL is https://<jump host IP>/iso/<iso>
+#    IIS also opens port 80 by default (firewall rule "World Wide Web Services (HTTP Traffic-In)"); for 443 only,
+#    remove the http binding: Remove-WebBinding -Name "Default Web Site" -Protocol http -Port 80
 #    Afterwards: Remove-WebBinding -Name "Default Web Site" -Protocol https -Port 443, then delete the certificate
 #    (Cert:\LocalMachine\My) and the cert folder
 ```
@@ -206,9 +213,18 @@ curl -k -s -o /dev/null -w '%{http_code}\n' -r 0-1023 https://<web server>/esxi-
 - Same day with curl: `-k` returns 206, TLS 1.2 only also returns 206; the real Lenovo ESX 9.1.1 ISO (702 MiB)
   downloaded over HTTPS with a matching hash.
 - Both `.pfx` variants from `make_cert.py` (with and without a password) are read by Windows `certutil -dump`.
-- **Not tested yet**: XCC on real hardware mounting over HTTPS (v1 over HTTP was tested on a Lenovo server), the IIS
-  https binding, the nginx config, Python 3.6. On the pilot host, check the web server log for the BMC IP reading the
-  file (`serve_iso.py` logs `started reading ... by Range`).
+- 2026-12-30 on lab VMs (checked from a Windows jump host standing in for the BMC network):
+  - **IIS** (Windows Server 2022), option D: IIS installed in 46 s, no restart; `web.pfx` with and without a password
+    imported; `curl -k` 206, TLS 1.2 also 206, `application/octet-stream`, the full 702 MiB file with a matching hash;
+    `mount` URL check `TLS handshake OK`.
+  - **nginx 1.18** (Ubuntu 20.04), option A: 206, TLS 1.2 / 1.3, full-file hash matches. Two findings are fixed in this
+    README: nginx already runs after install, so it needs `restart` to open 443; the system cryptography 2.8 is too old,
+    so `make_cert.py` now writes only crt / key there.
+  - **serve_iso.py** (Ubuntu 20.04, Python 3.8, root on 443), option C: 206, full-file hash matches, 403 outside `--allow`.
+- **Not tested yet**: XCC on real hardware mounting over HTTPS (v1 over HTTP was tested on a Lenovo server), the RHEL
+  dnf / SELinux / firewalld lines, Docker, Python 3.6. On the pilot host, check the web server log for the BMC IP
+  reading the file (IIS: `C:\inetpub\logs\LogFiles\W3SVC1\`; nginx: `/var/log/nginx/access.log`;
+  `serve_iso.py` logs `started reading ... by Range`).
 
 ## Security
 

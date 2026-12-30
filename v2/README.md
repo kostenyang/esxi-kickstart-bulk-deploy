@@ -128,6 +128,10 @@ ISO 是 **XCC 自己去抓的**，不是跳板機、也不是伺服器的 OS。�
 ```bash
 # A. Linux 裝 nginx（RHEL / Rocky）
 python3 make_cert.py --name <web server 的 IP> --out cert      # 在跳板機做好再複製過來也可以
+#    伺服器內建的 cryptography 太舊（< 3.0，例如 Ubuntu 20.04 / RHEL 8）時只產生 web.crt / web.key，nginx 夠用；
+#    也可以直接用 openssl（OpenSSL 1.1.1 以上）：
+#    openssl req -x509 -newkey rsa:2048 -sha256 -days 365 -nodes -keyout cert/web.key -out cert/web.crt \
+#      -subj "/CN=<web server 的 IP>" -addext "subjectAltName=IP:<web server 的 IP>"
 sudo dnf install -y nginx
 sudo mkdir -p /etc/nginx/ksiso && sudo cp cert/web.crt cert/web.key /etc/nginx/ksiso/
 sudo chmod 600 /etc/nginx/ksiso/web.key
@@ -142,10 +146,11 @@ server {
 EOF
 sudo cp esxi-ks.iso /usr/share/nginx/html/
 sudo restorecon -Rv /etc/nginx/ksiso /usr/share/nginx/html   # SELinux
-sudo nginx -t && sudo systemctl enable --now nginx
+sudo nginx -t && sudo systemctl enable nginx && sudo systemctl restart nginx   # Ubuntu 裝完就在跑，要 restart 才會載入 443
 sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=<BMC 網段/遮罩> service name=https accept'
 sudo firewall-cmd --reload
-#    Ubuntu：sudo apt install -y nginx；設定檔放 /etc/nginx/conf.d/，檔案放 /var/www/html/，root 那行跟著改
+#    Ubuntu：sudo apt install -y nginx；設定檔放 /etc/nginx/conf.d/，檔案放 /var/www/html/，root 那行跟著改；
+#    沒有 SELinux / firewalld，ufw 預設沒開，有開的話：sudo ufw allow from <BMC 網段/遮罩> to any port 443 proto tcp
 
 # B. 有 Docker（ksiso.conf 同上，路徑改成 /etc/nginx/ksiso/...）
 docker run -d --name ksiso -p 443:443 -v /srv/iso:/usr/share/nginx/html:ro \
@@ -169,6 +174,8 @@ New-WebBinding -Name "Default Web Site" -Protocol https -Port 443
 (Get-WebBinding -Name "Default Web Site" -Protocol https).AddSslCertificate($c.Thumbprint, "my")
 New-NetFirewallRule -DisplayName "ksiso https" -Direction Inbound -Protocol TCP -LocalPort 443 -RemoteAddress <BMC 網段/遮罩> -Action Allow
 #    網址是 https://<跳板機 IP>/iso/<iso>
+#    IIS 裝好預設也會開 80（防火牆規則「World Wide Web Services (HTTP Traffic-In)」）；只要 443 的話可以拿掉 http 繫結：
+#    Remove-WebBinding -Name "Default Web Site" -Protocol http -Port 80
 #    裝完：Remove-WebBinding -Name "Default Web Site" -Protocol https -Port 443，再刪憑證（Cert:\LocalMachine\My）與 cert 資料夾
 ```
 
@@ -193,8 +200,16 @@ curl -k -s -o /dev/null -w '%{http_code}\n' -r 0-1023 https://<web server>/esxi-
   `http://` 打 443 後伺服器照常服務、`--allow` 403、`mount` 的網址檢查、InsertMedia 送出 `TransferProtocolType: HTTPS`。
 - 同日用 curl 測：`-k` 回 206、限定 TLS 1.2 也回 206；真的 Lenovo ESX 9.1.1 ISO（702 MiB）走 HTTPS 整檔下載雜湊相符。
 - `make_cert.py` 的 `.pfx`（有、沒有密碼）Windows `certutil -dump` 讀得出來。
-- **還沒測**：XCC 實機透過 HTTPS 掛 ISO（v1 的 HTTP 已在 Lenovo 實機測過）、IIS 的 https 繫結、nginx 設定、Python 3.6。
-  第一台試裝時看 web server 紀錄有沒有 BMC 的 IP 在讀檔（`serve_iso.py` 會記 `started reading ... by Range`）。
+- 2026-12-30 lab 實機（從 Windows 跳板機驗證，BMC 網段用跳板機代替）：
+  - **IIS**（Windows Server 2022）照做法 D：裝 IIS 46 秒、不用重開；`web.pfx` 有、沒有密碼都匯入成功；`curl -k` 206、
+    TLS 1.2 也 206、`application/octet-stream`、整檔 702 MiB 雜湊相符；`mount` 網址檢查 `TLS handshake OK`。
+  - **nginx 1.18**（Ubuntu 20.04）照做法 A：206、TLS 1.2 / 1.3、整檔雜湊相符。抓到兩件事已改進這份 README：
+    裝完 nginx 就在跑，要 `restart` 才會開 443；系統的 cryptography 2.8 太舊，`make_cert.py` 已改成只產生 crt / key。
+  - **serve_iso.py**（Ubuntu 20.04，Python 3.8，root 開 443）照做法 C：206、整檔雜湊相符、`--allow` 以外 403。
+- **還沒測**：XCC 實機透過 HTTPS 掛 ISO（v1 的 HTTP 已在 Lenovo 實機測過）、RHEL 的 dnf / SELinux / firewalld 那幾行、
+  Docker、Python 3.6。
+  第一台試裝時看 web server 紀錄有沒有 BMC 的 IP 在讀檔（IIS：`C:\inetpub\logs\LogFiles\W3SVC1\`；nginx：
+  `/var/log/nginx/access.log`；`serve_iso.py` 會記 `started reading ... by Range`）。
 
 ## 安全注意
 

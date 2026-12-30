@@ -16,6 +16,8 @@ Writes into --out:
   web.pfx  both, PKCS#12       IIS (Import-PfxCertificate)
 The .pfx is protected with the PFX_PASSWORD environment variable when it is set, otherwise
 it has no password. Needs the cryptography package (already required by the other tools).
+Runs on Python 3.6+. With an old cryptography (< 3.0, e.g. the Ubuntu 20.04 / RHEL 8 system package)
+only web.crt / web.key are written; for web.pfx run it on the jump host.
 Delete the folder once the hosts are installed.
 """
 import argparse
@@ -25,10 +27,16 @@ import os
 import sys
 
 from cryptography import x509
+from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+try:                                            # serialize_key_and_certificates: cryptography 3.0+
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    HAVE_PFX = hasattr(pkcs12, "serialize_key_and_certificates")
+except ImportError:
+    pkcs12, HAVE_PFX = None, False
 
 
 def san_entry(name):
@@ -66,8 +74,11 @@ def main():
     existing = [p for p in paths.values() if os.path.exists(p)]
     if existing:
         sys.exit("already exists, delete it first: %s" % ", ".join(existing))
+    if not HAVE_PFX:
+        del paths["pfx"]
 
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    backend = default_backend()                 # required by cryptography < 3.1, ignored by newer ones
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048, backend=backend)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, names[0])])
     now = dt.datetime.now(dt.timezone.utc)
     cert = (x509.CertificateBuilder()
@@ -82,28 +93,34 @@ def main():
                                          data_encipherment=False, key_agreement=False, key_cert_sign=False,
                                          crl_sign=False, encipher_only=False, decipher_only=False), critical=True)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-            .sign(key, hashes.SHA256()))
+            .sign(key, hashes.SHA256(), backend))
 
     password = os.environ.get("PFX_PASSWORD", "").encode() or None
     data = {
         "crt": cert.public_bytes(serialization.Encoding.PEM),
         "key": key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
                                  serialization.NoEncryption()),
-        "pfx": pkcs12.serialize_key_and_certificates(b"ksiso-web", key, cert, None, pfx_encryption(password)),
     }
+    if HAVE_PFX:
+        data["pfx"] = pkcs12.serialize_key_and_certificates(b"ksiso-web", key, cert, None, pfx_encryption(password))
     for k, path in paths.items():
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if k != "crt" else 0o644)
         with os.fdopen(fd, "wb") as f:
             f.write(data[k])
 
-    fp = cert.fingerprint(hashes.SHA256()).hex(":").upper()
+    fp = ":".join("%02X" % b for b in cert.fingerprint(hashes.SHA256()))
     print("certificate for %s, valid %d days (until %s UTC)"
           % (", ".join(names), a.days, (now + dt.timedelta(days=a.days)).strftime("%Y-%m-%d")))
     print("  SHA-256 fingerprint %s" % fp)
     for k, path in paths.items():
         print("  %s" % path)
-    print("  .pfx password: %s" % ("from PFX_PASSWORD" if password else "none"))
-    print("web.key and web.pfx hold the private key: keep them on the web server only.")
+    if HAVE_PFX:
+        print("  .pfx password: %s" % ("from PFX_PASSWORD" if password else "none"))
+    else:
+        print("  web.pfx not written: cryptography %s is older than 3.0 (fine for nginx / serve_iso.py;"
+              " for IIS run make_cert.py on the jump host)" % __import__("cryptography").__version__)
+    print("web.key%s hold%s the private key: keep %s on the web server only."
+          % ((" and web.pfx", "", "them") if HAVE_PFX else ("", "s", "it")))
 
 
 if __name__ == "__main__":
