@@ -1,0 +1,6 @@
+# One row per server. serial and/or mac identifies the server; empty netmask/gateway/vlan/mgmt_nic = site.json default.
+# Lines starting with # are ignored. bmc_ip is only used by xcc_redfish.py.
+hostname,ip,serial,mac,netmask,gateway,vlan,mgmt_nic,bmc_ip
+esx01.example.com,192.0.2.11,J1000001,,,,,,198.51.100.11
+esx02.example.com,192.0.2.12,J1000002,,,,,,198.51.100.12
+esx03.example.com,192.0.2.13,,aa:bb:cc:00:00:03,,,,vmnic2,198.51.100.13

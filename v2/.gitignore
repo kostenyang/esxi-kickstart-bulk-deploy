@@ -1,0 +1,6 @@
+# Real customer inputs and web server certificates - keep only the *.example.* templates in git
+/hosts.csv
+/site.json
+cert/
+*.key
+*.pfx
