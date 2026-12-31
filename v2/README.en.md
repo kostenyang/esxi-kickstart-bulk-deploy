@@ -35,6 +35,8 @@ for v2 only the URL, the certificate and the firewall port change.
 | `serve_iso.py` | Simple web server for the ISO (HTTPS, Range support, Python standard library only), for machines that cannot install nginx |
 | `hosts.example.csv` / `site.example.json` | Templates |
 | `site.disk-size.example.json` | site.json template that picks the install disk by size |
+| `bios_setting_vsphere.ps1` | Optional: on Lenovo V4 (XCC3), sets Secure Boot off, TPM off and Workload Profile = Virtualization - Max Performance over Redfish before the install; reads and compares first, writes only after confirmation, one host first. `powershell -ExecutionPolicy Bypass -File .\bios_setting_vsphere.ps1 -f batch\<batch>\bios_hosts.csv -p 10` |
+| `batch/example/` | Example lists for one batch (`bios_hosts.csv`, `hosts.csv`, `site.json` with disk by size); copy to `batch/<batch>/` per batch. Real batch folders are not in git |
 | `lab-test/test_https_serve.py` | Offline test of the HTTPS part: certificate, Range, parallel reads, URL check, InsertMedia body (127.0.0.1 only) |
 | `lab-test/test_mount_guard.py` | Offline test of the `mount` guard (mock BMCs, no real hardware) |
 | `docs/ESXi-Kickstart-大量安裝-SOP.docx` / `.pdf` | Bulk install SOP v1.5 (Chinese): jump host, HTTPS 443, disk by size, XCC3 certificate check, steps, troubleshooting |

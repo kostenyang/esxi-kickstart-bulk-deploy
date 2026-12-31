@@ -32,6 +32,8 @@
 | `serve_iso.py` | 放 ISO 的簡易 web server（HTTPS、支援 Range，只用 Python 內建模組），給裝不了 nginx 的機器用 |
 | `hosts.example.csv` / `site.example.json` | 範本 |
 | `site.disk-size.example.json` | 用容量挑安裝碟的 site.json 範本 |
+| `bios_setting_vsphere.ps1` | 選用：Lenovo V4（XCC3）安裝前用 Redfish 批次設定 Secure Boot 關、TPM 關、Workload Profile = Virtualization - Max Performance；先讀取比對、確認後才寫，先寫一台再寫其餘。`powershell -ExecutionPolicy Bypass -File .\bios_setting_vsphere.ps1 -f batch\<批次>\bios_hosts.csv -p 10` |
+| `batch/example/` | 一批主機的範例清單（`bios_hosts.csv`、`hosts.csv`、`site.json`，容量選碟）；每一批複製成 `batch/<批次>/` 再填。實際的批次資料夾不進 git |
 | `lab-test/test_https_serve.py` | 離線測試 HTTPS 這段：憑證、Range、平行讀取、網址檢查、InsertMedia 參數（只用 127.0.0.1） |
 | `lab-test/test_mount_guard.py` | 離線測試 `mount` 的防呆（模擬 BMC，不會碰到真的機器） |
 | `docs/ESXi-Kickstart-大量安裝-SOP.docx` / `.pdf` | 大量安裝 SOP v1.5（中文）：跳板機準備、HTTPS 443、容量選碟、XCC3 憑證驗證、逐步操作、故障排除 |

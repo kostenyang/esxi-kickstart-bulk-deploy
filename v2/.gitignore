@@ -4,3 +4,7 @@
 cert/
 *.key
 *.pfx
+
+# real batches stay on the jump host; only the example is in git
+/batch/*
+!/batch/example/

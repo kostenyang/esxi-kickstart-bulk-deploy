@@ -1,0 +1,27 @@
+{
+  "dns_servers": [
+    "198.51.100.53"
+  ],
+  "dns_search": [
+    "example.com"
+  ],
+  "ntp_servers": [
+    "198.51.100.123"
+  ],
+  "netmask": "255.255.255.0",
+  "gateway": "198.51.100.1",
+  "vlan": 100,
+  "mgmt_nic": "vmnic0",
+  "install": "--overwritevmfs",
+  "install_disk_size_gb": [
+    400,
+    500
+  ],
+  "root_password_hash": "",
+  "enable_ssh": true,
+  "suppress_shell_warning": true,
+  "vm_network_vlan_follow_mgmt": true,
+  "regenerate_certs": true,
+  "firstboot_reboot": true,
+  "extra_kernelopt": ""
+}

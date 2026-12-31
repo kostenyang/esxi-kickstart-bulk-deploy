@@ -1,0 +1,3 @@
+hostname,ip,serial,mac,netmask,gateway,vlan,mgmt_nic,bmc_ip
+esx01.example.com,198.51.100.11,SERIAL001,,,,,,192.0.2.102
+esx02.example.com,198.51.100.12,SERIAL002,,,,,,192.0.2.103
