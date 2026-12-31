@@ -1,6 +1,6 @@
 [English](README.en.md) | **中文**
 
-# esxi-kickstart-bulk-deploy v2：ISO 走 HTTPS 443
+# esxi-bulk-install v2：ISO 走 HTTPS 443
 
 和上一層資料夾的 v1 一樣：把主機清單（hosts.csv）做成**一顆共用的 ESXi 安裝 ISO**，每台伺服器用 XCC 掛同一顆 ISO
 開機，kickstart 的 `%pre` 讀出本機序號和網卡 MAC，比對清單後套用該台的 hostname / IP / VLAN，無人值守裝完。
@@ -11,25 +11,27 @@
 |---|---|---|
 | ISO 網址 | `http://<web>/<iso>`（80 或 8080） | `https://<web>/<iso>`（**443**） |
 | 防火牆：BMC 網段 → web server | TCP 80 / 8080 | **TCP 443** |
-| 憑證 | 不用 | 自簽即可（XCC 不驗證），用 `make_cert.py` 產生 |
+| 憑證 | 不用 | 自簽即可，用 `make_cert.py` 產生；**XCC3 預設會驗證**，掛載前用 `vm_verify.py --off` 關掉，裝完 `--on` |
 | `serve_iso.py` | 只有 HTTP | 加 `--cert` / `--key` 就是 HTTPS，預設 443 |
 | `xcc_redfish.py mount` | 網址檢查：Range | 網址檢查多一步 TLS 交握；給 `http://` 網址會提醒 |
 
 `build_ks_iso.py`、`verify_hosts.py`、hosts.csv / site.json 格式、mount 的防呆都和 v1 相同。
 簡報（`deck/`）與截圖手冊（`manual/`）是 v1 的 HTTP 流程，在上一層資料夾；v2 只有網址、憑證、防火牆這幾處不同。
 
-> 以 Lenovo ThinkSystem（XCC）為主；呼叫的是標準 Redfish，Dell iDRAC / HPE iLO 通常也能用，但沒有實機驗過。
+> 寫給 Lenovo ThinkSystem（XCC）的案子；呼叫的是標準 Redfish，Dell iDRAC / HPE iLO 通常也能用，但沒有實機驗過。
 
 ## 檔案
 
 | 檔案 | 用途 |
 |---|---|
-| `build_ks_iso.py` | 讀 hosts.csv + site.json，產生 `KS.CFG` 和客製 ISO（同 v1） |
+| `build_ks_iso.py` | 讀 hosts.csv + site.json，產生 `KS.CFG` 和客製 ISO；可用 `install_disk_size_gb` 依容量挑安裝碟（見「安裝碟」） |
 | `xcc_redfish.py` | 批次讀 BMC 資產（序號/MAC）、掛 ISO、設一次性光碟開機、重開機、退片 |
 | `verify_hosts.py` | 裝完後逐台檢查 DNS 正反解、憑證 CN、hostname、build、NTP、SSH、VLAN（同 v1） |
+| `vm_verify.py` | **v2 新增**：讀取、關閉（`--off`）、恢復（`--on`）XCC 虛擬媒體的 `VerifyCertificate`；`--bmc` 或 `--hosts hosts.csv` |
 | `make_cert.py` | **v2 新增**：產生 web server 的自簽憑證，輸出 `web.crt` / `web.key`（nginx、`serve_iso.py`）和 `web.pfx`（IIS） |
 | `serve_iso.py` | 放 ISO 的簡易 web server（HTTPS、支援 Range，只用 Python 內建模組），給裝不了 nginx 的機器用 |
 | `hosts.example.csv` / `site.example.json` | 範本 |
+| `site.disk-size.example.json` | 用容量挑安裝碟的 site.json 範本 |
 | `lab-test/test_https_serve.py` | 離線測試 HTTPS 這段：憑證、Range、平行讀取、網址檢查、InsertMedia 參數（只用 127.0.0.1） |
 | `lab-test/test_mount_guard.py` | 離線測試 `mount` 的防呆（模擬 BMC，不會碰到真的機器） |
 
@@ -63,6 +65,8 @@ python make_cert.py --name <web server 的 IP> --out cert
 curl -k -s -o /dev/null -w '%{http_code}\n' -r 0-1023 https://<web>/<iso>
 #    再測 BMC 抓不抓得到：每個 BMC 網段挑一台，掛「原廠 ISO」再退掉。--no-reset 不會重開主機；
 #    原廠 ISO 不會自動安裝，萬一主機剛好重開也不會被重裝。web server 的紀錄要看得到這幾個 BMC 的 IP
+#    XCC3 會驗證 web server 憑證，自簽的會被拒（mount 回 insert media HTTP 500）：先把驗證關掉
+python vm_verify.py --hosts hosts.csv --off
 python xcc_redfish.py mount --hosts hosts.csv --bmc <每個網段一台> --iso-url https://<web>/<原廠 ISO> --execute --no-reset
 python xcc_redfish.py eject --hosts hosts.csv --bmc <每個網段一台> --execute
 
@@ -84,6 +88,9 @@ python verify_hosts.py --hosts hosts.csv --expect-build <build> --expect-ssh
 # 8. 退片：會退掉每台 XCC 上所有掛著的媒體，先看計畫列出的插槽與網址再執行
 python xcc_redfish.py eject --hosts hosts.csv
 python xcc_redfish.py eject --hosts hosts.csv --execute
+
+# 9. 把虛擬媒體的憑證驗證開回來
+python vm_verify.py --hosts hosts.csv --on
 ```
 
 `mount` 檢查網址時會印出（正常的樣子）：
@@ -94,7 +101,7 @@ ISO URL check: 206 Partial Content, 702 MiB - Range supported
 ```
 
 BMC 帳密用 `BMC_USER` / `BMC_PASSWORD` 環境變數，或執行時輸入（所有 BMC 用同一組）。
-分批安裝、mount 的防呆、hosts.csv 欄位、安裝碟、不在清單裡的伺服器，做法都和 v1 一樣，見上一層的 README；
+分批安裝、mount 的防呆、hosts.csv 欄位、不在清單裡的伺服器，做法都和 v1 一樣，見上一層的 README；
 指令裡的 `http://` 換成 `https://` 即可。
 
 ## web server
@@ -114,8 +121,10 @@ ISO 是 **XCC 自己去抓的**，不是跳板機、也不是伺服器的 OS。�
 **條件**
 - 只放靜態檔案；**要支援 HTTP Range**（XCC 分段讀 ISO，要回 `206 Partial Content`）。
   nginx / IIS / Apache 預設都支援；**IIS 要另外加 `.iso` 的 MIME 類型**，不然回 404。
-- **憑證可以自簽**：Lenovo XCC2 文件寫明 XCC 無法驗證 HTTPS 伺服器憑證的真偽，所以不用 CA 簽發，
-  也不用把憑證匯入 XCC。`make_cert.py` 的 `--name` 填 `--iso-url` 裡寫的 IP 或 FQDN。
+- **憑證可以自簽，但 XCC3 預設會驗證**：SR650 V4（XCC3 韌體 2.03）的虛擬媒體 `VerifyCertificate` 預設是 `true`，
+  而且沒有地方匯入信任的憑證；自簽憑證會在 TLS 交握時被 XCC 拒絕，`mount` 回 `insert media EXT1: HTTP 500 InternalError`，
+  web server 的紀錄看不到 XCC 的 IP。掛載前用 `vm_verify.py --off` 把它改成 `false`，裝完用 `--on` 改回。
+  `make_cert.py` 的 `--name` 填 `--iso-url` 裡寫的 IP 或 FQDN。
 - **IIS 不要用 IIS 自己產生的憑證**：Lenovo 文件提醒那種憑證掛載可能出錯，建議改用 openssl 產生的憑證，
   做成 `.pfx` 匯入 IIS。`make_cert.py` 產生的就是這種（RSA 2048、SHA-256），不需要另外裝 openssl。
 - `curl` 檢查要加 `-k`（自簽憑證不加會失敗，exit 60）。
@@ -193,6 +202,22 @@ New-NetFirewallRule -DisplayName "ksiso https" -Direction Inbound -Protocol TCP 
 curl -k -s -o /dev/null -w '%{http_code}\n' -r 0-1023 https://<web server>/esxi-ks.iso
 ```
 
+## 安裝碟：用容量挑
+
+有 M.2 開機碟、又有 NVMe / SAS 資料碟的伺服器，`--firstdisk=local`、`nvme_pcie`、`lsi_mr3` 都可能挑到資料碟；
+用型號要整串一字不差才找得到。改用容量：site.json 加 `install_disk_size_gb`，`install` 只留其他選項
+（範本 `site.disk-size.example.json`）：
+
+```json
+"install": "--overwritevmfs",
+"install_disk_size_gb": [400, 500]
+```
+
+- `%pre` 讀 `storage core device list`，只有**剛好一顆**容量在 min～max GB（10^9）的本機碟時，才寫 `install --disk=<那顆碟>`；
+  0 顆或 2 顆以上就不寫，安裝程式停住，不碰任何碟。
+- 設了 `install_disk_size_gb` 時，`install` 不可以有 `--firstdisk` / `--disk`，`build_ks_iso.py` 會擋。
+- SR650 V4（M.2 480 GB × 2 RAID 1，VD 約 446 GiB）用 `[400, 500]`：只選中 M.2，3.84 TB NVMe、3.2 TB SAS 都不會被選中。
+
 ## 測試狀態
 
 - 2026-12-30 lab（離線，只用 127.0.0.1）：`python lab-test/test_https_serve.py` 0 FAIL；`serve_iso.py` 用
@@ -206,7 +231,9 @@ curl -k -s -o /dev/null -w '%{http_code}\n' -r 0-1023 https://<web server>/esxi-
   - **nginx 1.18**（Ubuntu 20.04）照做法 A：206、TLS 1.2 / 1.3、整檔雜湊相符。抓到兩件事已改進這份 README：
     裝完 nginx 就在跑，要 `restart` 才會開 443；系統的 cryptography 2.8 太舊，`make_cert.py` 已改成只產生 crt / key。
   - **serve_iso.py**（Ubuntu 20.04，Python 3.8，root 開 443）照做法 C：206、整檔雜湊相符、`--allow` 以外 403。
-- **還沒測**：XCC 實機透過 HTTPS 掛 ISO（v1 的 HTTP 已在 Lenovo 實機測過）、RHEL 的 dnf / SELinux / firewalld 那幾行、
+- 2026-12-30 Lenovo 實機：SR650 V4、XCC3 Premier 韌體 2.03、Lenovo ESXi 9.1.2（25946735）、跳板機 IIS 443、`web.pfx`：
+  `vm_verify.py --off` 後掛載成功；`install_disk_size_gb: [400, 500]` 只選中 M.2 RAID 1，安裝成功，NVMe 與 SAS 沒有被動到。
+- **還沒測**：RHEL 的 dnf / SELinux / firewalld 那幾行、
   Docker、Python 3.6。
   第一台試裝時看 web server 紀錄有沒有 BMC 的 IP 在讀檔（IIS：`C:\inetpub\logs\LogFiles\W3SVC1\`；nginx：
   `/var/log/nginx/access.log`；`serve_iso.py` 會記 `started reading ... by Range`）。

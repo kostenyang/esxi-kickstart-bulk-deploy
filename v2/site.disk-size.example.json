@@ -1,0 +1,30 @@
+{
+  "_comment": "Copy to site.json and fill in. install_disk_size_gb: install on the single local disk whose size is in [min, max] GB (10^9); 0 or 2+ matches = no install line, the installer stops. When set, do not put --firstdisk/--disk in install.",
+  "dns_servers": [
+    "<dns-1>",
+    "<dns-2>"
+  ],
+  "dns_search": [
+    "<domain>"
+  ],
+  "ntp_servers": [
+    "<ntp-1>",
+    "<ntp-2>"
+  ],
+  "netmask": "<mgmt-netmask>",
+  "gateway": "<mgmt-gateway>",
+  "vlan": 0,
+  "mgmt_nic": "vmnic0",
+  "install": "--overwritevmfs",
+  "install_disk_size_gb": [
+    400,
+    500
+  ],
+  "root_password_hash": "",
+  "enable_ssh": true,
+  "suppress_shell_warning": true,
+  "vm_network_vlan_follow_mgmt": true,
+  "regenerate_certs": true,
+  "firstboot_reboot": true,
+  "extra_kernelopt": ""
+}

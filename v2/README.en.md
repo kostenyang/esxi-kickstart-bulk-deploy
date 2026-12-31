@@ -1,6 +1,6 @@
 **English** | [中文](README.md)
 
-# esxi-kickstart-bulk-deploy v2: the ISO over HTTPS 443
+# esxi-bulk-install v2: the ISO over HTTPS 443
 
 Same tool as v1 in the parent folder: turn the host list (hosts.csv) into **one shared ESXi install ISO**. Every server
 boots the same ISO through XCC; kickstart `%pre` reads the server's serial number and NIC MACs, finds the server in
@@ -12,7 +12,7 @@ the list, applies its hostname / IP / VLAN and installs unattended.
 |---|---|---|
 | ISO URL | `http://<web>/<iso>` (80 or 8080) | `https://<web>/<iso>` (**443**) |
 | Firewall: BMC network → web server | TCP 80 / 8080 | **TCP 443** |
-| Certificate | none | self-signed is fine (XCC does not verify it), made with `make_cert.py` |
+| Certificate | none | self-signed is fine, made with `make_cert.py`; **XCC3 verifies it by default**: turn that off with `vm_verify.py --off` before mounting, `--on` afterwards |
 | `serve_iso.py` | HTTP only | HTTPS with `--cert` / `--key`, port 443 by default |
 | `xcc_redfish.py mount` | URL check: Range | URL check also does a TLS handshake; notes an `http://` URL |
 
@@ -20,19 +20,21 @@ the list, applies its hostname / IP / VLAN and installs unattended.
 The slides (`deck/`) and the screenshot manual (`manual/`) describe the v1 HTTP flow and stay in the parent folder;
 for v2 only the URL, the certificate and the firewall port change.
 
-> Built for Lenovo ThinkSystem (XCC). It uses standard Redfish calls, so Dell iDRAC / HPE iLO usually work too,
+> Written for Lenovo ThinkSystem (XCC). It uses standard Redfish calls, so Dell iDRAC / HPE iLO usually work too,
 > but they have not been tested on real hardware.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `build_ks_iso.py` | Reads hosts.csv + site.json, writes `KS.CFG` and the custom ISO (same as v1) |
+| `build_ks_iso.py` | Reads hosts.csv + site.json, writes `KS.CFG` and the custom ISO; `install_disk_size_gb` picks the install disk by size (see "Install disk") |
 | `xcc_redfish.py` | Batch BMC inventory (serial / MAC), mount the ISO, one-time CD boot, restart, eject |
 | `verify_hosts.py` | After install, checks DNS forward / reverse, certificate CN, hostname, build, NTP, SSH, VLAN (same as v1) |
+| `vm_verify.py` | **New in v2**: shows, turns off (`--off`) or back on (`--on`) XCC virtual media `VerifyCertificate`; `--bmc` or `--hosts hosts.csv` |
 | `make_cert.py` | **New in v2**: self-signed certificate for the web server: `web.crt` / `web.key` (nginx, `serve_iso.py`) and `web.pfx` (IIS) |
 | `serve_iso.py` | Simple web server for the ISO (HTTPS, Range support, Python standard library only), for machines that cannot install nginx |
 | `hosts.example.csv` / `site.example.json` | Templates |
+| `site.disk-size.example.json` | site.json template that picks the install disk by size |
 | `lab-test/test_https_serve.py` | Offline test of the HTTPS part: certificate, Range, parallel reads, URL check, InsertMedia body (127.0.0.1 only) |
 | `lab-test/test_mount_guard.py` | Offline test of the `mount` guard (mock BMCs, no real hardware) |
 
@@ -67,6 +69,8 @@ python make_cert.py --name <web server IP> --out cert
 curl -k -s -o /dev/null -w '%{http_code}\n' -r 0-1023 https://<web>/<iso>
 #    Then check that the BMCs can read it: one host per BMC network, mount the *vendor* ISO and eject it. --no-reset
 #    does not restart the host; the vendor ISO does not install by itself. The web server log should show these BMC IPs
+#    XCC3 verifies the web server certificate and rejects a self-signed one (mount: insert media HTTP 500): turn it off first
+python vm_verify.py --hosts hosts.csv --off
 python xcc_redfish.py mount --hosts hosts.csv --bmc <one per network> --iso-url https://<web>/<vendor ISO> --execute --no-reset
 python xcc_redfish.py eject --hosts hosts.csv --bmc <one per network> --execute
 
@@ -88,6 +92,9 @@ python verify_hosts.py --hosts hosts.csv --expect-build <build> --expect-ssh
 # 8. Eject: removes every mounted medium on each XCC; read the planned slots and URLs first
 python xcc_redfish.py eject --hosts hosts.csv
 python xcc_redfish.py eject --hosts hosts.csv --execute
+
+# 9. Turn virtual media certificate verification back on
+python vm_verify.py --hosts hosts.csv --on
 ```
 
 What `mount` prints for a good URL:
@@ -98,7 +105,7 @@ ISO URL check: 206 Partial Content, 702 MiB - Range supported
 ```
 
 BMC credentials: `BMC_USER` / `BMC_PASSWORD` environment variables, or prompted (one set for all BMCs).
-Batches, the mount guard, the hosts.csv columns, the install disk and servers missing from the list work as in v1;
+Batches, the mount guard, the hosts.csv columns and servers missing from the list work as in v1;
 see the README in the parent folder and replace `http://` with `https://` in its commands.
 
 ## Web server
@@ -118,8 +125,10 @@ The hosts' management network does not need to reach the web server; no DHCP / P
 **Requirements**
 - Static files only; **HTTP Range must be supported** (XCC reads the ISO in pieces and needs `206 Partial Content`).
   nginx / IIS / Apache support it by default; **IIS also needs a MIME type for `.iso`**, otherwise it answers 404.
-- **A self-signed certificate is fine**: the Lenovo XCC2 documentation states that XCC cannot verify the authenticity
-  of the HTTPS server certificate, so no CA-signed certificate is needed and nothing is imported into XCC.
+- **A self-signed certificate is fine, but XCC3 verifies it by default**: on SR650 V4 (XCC3 firmware 2.03) virtual media
+  `VerifyCertificate` is `true` and there is no place to import a trusted certificate. XCC rejects the self-signed
+  certificate during the TLS handshake, `mount` reports `insert media EXT1: HTTP 500 InternalError`, and the web server
+  log shows no request from the XCC. Run `vm_verify.py --off` before mounting and `--on` after the installation.
   Give `make_cert.py --name` the IP or FQDN used in `--iso-url`.
 - **On IIS, do not use a certificate generated by IIS**: Lenovo notes that such certificates can make the mount fail and
   suggests an openssl-generated certificate imported into IIS as a `.pfx`. `make_cert.py` makes that kind of certificate
@@ -204,6 +213,23 @@ affect other connections.
 curl -k -s -o /dev/null -w '%{http_code}\n' -r 0-1023 https://<web server>/esxi-ks.iso
 ```
 
+## Install disk: pick by size
+
+On servers with an M.2 boot disk plus NVMe / SAS data disks, `--firstdisk=local`, `nvme_pcie` or `lsi_mr3` can pick a
+data disk, and a model name only matches when it is the whole string. Pick by size instead: add `install_disk_size_gb`
+to site.json and leave only the other options in `install` (template `site.disk-size.example.json`):
+
+```json
+"install": "--overwritevmfs",
+"install_disk_size_gb": [400, 500]
+```
+
+- `%pre` reads `storage core device list` and writes `install --disk=<that disk>` only when **exactly one** local disk
+  is between min and max GB (10^9). With 0 or 2+ matches there is no install line: the installer stops and touches no disk.
+- With `install_disk_size_gb` set, `install` must not contain `--firstdisk` / `--disk`; `build_ks_iso.py` refuses it.
+- SR650 V4 (M.2 480 GB x 2 in RAID 1, VD about 446 GiB) uses `[400, 500]`: only the M.2 is picked, the 3.84 TB NVMe
+  and 3.2 TB SAS disks are not.
+
 ## Test status
 
 - 2026-12-30 lab (offline, 127.0.0.1 only): `python lab-test/test_https_serve.py` 0 FAIL, with `serve_iso.py` on
@@ -221,7 +247,10 @@ curl -k -s -o /dev/null -w '%{http_code}\n' -r 0-1023 https://<web server>/esxi-
     README: nginx already runs after install, so it needs `restart` to open 443; the system cryptography 2.8 is too old,
     so `make_cert.py` now writes only crt / key there.
   - **serve_iso.py** (Ubuntu 20.04, Python 3.8, root on 443), option C: 206, full-file hash matches, 403 outside `--allow`.
-- **Not tested yet**: XCC on real hardware mounting over HTTPS (v1 over HTTP was tested on a Lenovo server), the RHEL
+- 2026-12-30 on Lenovo hardware: SR650 V4, XCC3 Premier firmware 2.03, Lenovo ESXi 9.1.2 (25946735), IIS 443 on the jump
+  host, `web.pfx`: the mount worked after `vm_verify.py --off`; `install_disk_size_gb: [400, 500]` picked only the M.2 RAID 1,
+  the installation succeeded and the NVMe and SAS disks were not touched.
+- **Not tested yet**: the RHEL
   dnf / SELinux / firewalld lines, Docker, Python 3.6. On the pilot host, check the web server log for the BMC IP
   reading the file (IIS: `C:\inetpub\logs\LogFiles\W3SVC1\`; nginx: `/var/log/nginx/access.log`;
   `serve_iso.py` logs `started reading ... by Range`).
