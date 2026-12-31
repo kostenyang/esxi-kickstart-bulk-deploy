@@ -55,11 +55,15 @@ def check_host(h, pw, a):
         put("dns-fwd", ip in addrs, ",".join(sorted(addrs)))
     except socket.gaierror as e:
         put("dns-fwd", False, "no record (%s)" % e.strerror)
+    except OSError as e:
+        put("dns-fwd", False, "lookup failed (%s)" % e)
     try:
         name = socket.gethostbyaddr(ip)[0].lower().rstrip(".")
         put("dns-rev", name == fqdn, name)
     except (socket.herror, socket.gaierror) as e:
         put("dns-rev", False, "no PTR (%s)" % e.strerror if hasattr(e, "strerror") else "no PTR")
+    except OSError as e:
+        put("dns-rev", False, "lookup failed (%s)" % e)
     try:
         names = cert_names(ip)
         put("cert", fqdn in names, " ".join(sorted(set(names))))
@@ -118,7 +122,12 @@ def main():
     order = ["dns-fwd", "dns-rev", "cert", "name", "build", "ntp", "time", "ssh", "vlan", "login"]
     bad = 0
     for h in hosts:
-        r = check_host(h, pw, a)
+        try:
+            r = check_host(h, pw, a)
+        except KeyboardInterrupt:
+            sys.exit("\nstopped (Ctrl+C)")
+        except Exception as e:                  # one host must not stop the whole run
+            r = {"login": ("FAIL", "check failed: %s: %s" % (type(e).__name__, str(e)[:200]))}
         print("\n%s (%s)" % (h["hostname"], h["ip"]))
         for k in order:
             if k in r:
