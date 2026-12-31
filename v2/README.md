@@ -34,6 +34,8 @@
 | `site.disk-size.example.json` | 用容量挑安裝碟的 site.json 範本 |
 | `lab-test/test_https_serve.py` | 離線測試 HTTPS 這段：憑證、Range、平行讀取、網址檢查、InsertMedia 參數（只用 127.0.0.1） |
 | `lab-test/test_mount_guard.py` | 離線測試 `mount` 的防呆（模擬 BMC，不會碰到真的機器） |
+| `docs/ESXi-Kickstart-大量安裝-SOP.docx` / `.pdf` | 大量安裝 SOP v1.5（中文）：跳板機準備、HTTPS 443、容量選碟、XCC3 憑證驗證、逐步操作、故障排除 |
+| `docs/ESXi-安裝-SOP-M2-RAID1-開機碟.docx` / `.pdf` | M.2 RAID1 開機碟 SOP v1.1（中文）：建 RAID1、確認開機碟、手動或 kickstart 安裝、驗證 |
 
 ## 前置條件
 

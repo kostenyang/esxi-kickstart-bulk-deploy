@@ -37,6 +37,8 @@ for v2 only the URL, the certificate and the firewall port change.
 | `site.disk-size.example.json` | site.json template that picks the install disk by size |
 | `lab-test/test_https_serve.py` | Offline test of the HTTPS part: certificate, Range, parallel reads, URL check, InsertMedia body (127.0.0.1 only) |
 | `lab-test/test_mount_guard.py` | Offline test of the `mount` guard (mock BMCs, no real hardware) |
+| `docs/ESXi-Kickstart-大量安裝-SOP.docx` / `.pdf` | Bulk install SOP v1.5 (Chinese): jump host, HTTPS 443, disk by size, XCC3 certificate check, steps, troubleshooting |
+| `docs/ESXi-安裝-SOP-M2-RAID1-開機碟.docx` / `.pdf` | M.2 RAID1 boot disk SOP v1.1 (Chinese): RAID1, boot disk check, manual or kickstart install, verification |
 
 ## Prerequisites
 
