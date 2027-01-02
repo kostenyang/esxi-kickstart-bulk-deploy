@@ -21,6 +21,7 @@ hostname / IP / VLAN，再無人值守裝完。`%firstboot` 會順便做好 VCF 
 | `serve_iso.py` | 放 ISO 的簡易 web server（支援 Range，只用 Python 內建模組），給裝不了 nginx 的機器用 |
 | `hosts.example.csv` / `site.example.json` | 範本 |
 | `v2/` | ISO 改走 HTTPS 443 的版本（自簽憑證用 `make_cert.py` 產生），見 [v2/README.md](v2/README.md) |
+| `v3/` | 選單版（`ESXI-Deploy-Tool`）：一個選單做完 BIOS、產生 ISO、下載服務、安裝、退片與裝後檢查；離線安裝 Python 套件；SOP v2.0 在 [v3/docs](v3/docs) |
 | `deck/` | 中、英文簡報（`.pptx` + `.pdf`，19 頁）：做法比較、流程、web server、指令、上線清單、lab 實測結果 |
 | `manual/` | 中、英文截圖逐步手冊（`.docx` + `.pdf`，22 張圖）：XCC 大量安裝從盤點、產生 ISO、web server、掛載、安裝畫面到驗證與清理 |
 | `lab-test/test_mount_guard.py` | 離線測試 `mount` 的防呆（模擬 BMC，不會碰到真的機器） |

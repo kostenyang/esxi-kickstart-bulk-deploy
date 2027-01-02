@@ -1,0 +1,15 @@
+{
+  "dns_servers": [],
+  "dns_search": [],
+  "ntp_servers": [],
+  "netmask": "",
+  "gateway": "",
+  "vlan": null,
+  "mgmt_nic": "vmnic0",
+  "install": "--overwritevmfs",
+  "install_disk_local_only": true,
+  "install_disk_size_gb": [
+    400,
+    500
+  ]
+}

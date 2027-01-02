@@ -23,6 +23,7 @@ The same `KS.CFG` can also be used as-is for PXE / UEFI HTTP boot.
 | `serve_iso.py` | Simple web server for the ISO (supports Range, uses only the Python standard library), for machines that cannot install nginx |
 | `hosts.example.csv` / `site.example.json` | Templates |
 | `v2/` | Version that serves the ISO over HTTPS 443 (self-signed certificate from `make_cert.py`); see [v2/README.en.md](v2/README.en.md) |
+| `v3/` | Menu version (`ESXI-Deploy-Tool`): one menu for BIOS, ISO build, download service, install, eject and post-install check; offline Python packages; SOP v2.0 (zh) in [v3/docs](v3/docs) |
 | `deck/` | Slides in Chinese and English (`.pptx` + `.pdf`, 19 slides): approach comparison, flow, web server, commands, go-live checklist, lab test results |
 | `manual/` | Step-by-step guide with screenshots in Chinese and English (`.docx` + `.pdf`, 22 figures): XCC bulk install from inventory, ISO build, web server and mount, through the installer screens to verification and cleanup |
 | `lab-test/test_mount_guard.py` | Offline test of the `mount` safety checks (simulated BMC; never touches a real server) |
